@@ -4,26 +4,36 @@
   swift,
   apple-sdk_27,
 }:
+let
+  splitting = import ./splitting.nix;
+in
 stdenv.mkDerivation {
   pname = "aerospace-scratchpad";
   version = "1.0";
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.fileFilter (file: file.hasExt "swift") ./.;
+    fileset = lib.fileset.unions [
+      ./src
+      ./tests
+    ];
   };
   nativeBuildInputs = [ swift ];
   buildInputs = [ apple-sdk_27 ];
   buildPhase = ''
     runHook preBuild
-    swiftc -O -swift-version 5 *.swift -o aerospace-scratchpad
+    swiftc -O -swift-version 5 src/*.swift -o aerospace-scratchpad
     runHook postBuild
   '';
   # The window rules. See README.md.
   doCheck = true;
+  env = {
+    SPLIT = splitting.split;
+    MOVE = splitting.moveTo "WORKSPACE";
+  };
   checkPhase = ''
     runHook preCheck
     swiftc -O -swift-version 5 -o run-tests \
-      Rules.swift AppStarts.swift Layout.swift Commands.swift tests/*.swift
+      src/{Rules,AppStarts,Layout,Commands}.swift tests/*.swift
     ./run-tests
     runHook postCheck
   '';

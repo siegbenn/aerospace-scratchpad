@@ -1,10 +1,15 @@
 import Foundation
 
-/// The same as in aerospace.nix.
-let splitRow = "join-with left && (resize width +0 || layout h_tiles)"
-let split =
-  "(test %{window-layout} = h_tiles && \(splitRow))"
-  + " || (test %{window-layout} = v_tiles && join-with up)"
+/// From splitting.nix, through package.nix.
+let split = command("SPLIT")
+let move = command("MOVE")
+
+private func command(_ name: String) -> String {
+  guard let text = ProcessInfo.processInfo.environment[name] else {
+    fail("\(name) is not set. `nix flake check` runs these tests.")
+  }
+  return text
+}
 
 /// A window, or a row or column of nodes.
 final class Node {
@@ -365,15 +370,11 @@ struct FakeMac {
     shouldBeHome.remove(id)
     you(["move-node-to-workspace --window-id \(id) \(scratchpadWorkspace)"])
   }
-  /// Super + Shift + 1 to 9, as in aerospace.nix.
+  /// Super + Shift + 1 to 9.
   mutating func moveTo(_ workspace: String) {
     if let id = now.selected?.id { shouldBeHome.remove(id) }
     noteUneven(on: workspace)
-    you([
-      "move-node-to-workspace --focus-follows-window --fail-if-noop \(workspace)"
-        + " && test %{window-layout} ~= '^[hv]_'"
-        + " && layout floating && layout tiling && (\(split))"
-    ])
+    you([move.replacingOccurrences(of: "WORKSPACE", with: workspace)])
   }
   mutating func close(_ id: Int) { aerospace.remove(id); settle() }
   mutating func key(_ event: Event) {

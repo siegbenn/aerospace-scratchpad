@@ -3,6 +3,33 @@
 An Omarchy-style scratchpad for [AeroSpace](https://github.com/nikitabobko/AeroSpace):
 windows you keep at hand, which open over whatever you are doing and go away again.
 
+It also splits new and moved windows in alternating directions, and lets apps start on
+a workspace of their own.
+
+## Set up
+
+You need an Apple silicon Mac, Home Manager with `programs.aerospace`, and AeroSpace
+0.22.2 or newer. Add this repo as a flake input, import its `homeModules.default`, and
+set:
+
+```nix
+programs.aerospace-scratchpad = {
+  enable = true;
+  modifier = "ctrl-alt-cmd"; # Super, in the tables below
+  appWorkspaces = {
+    "com.brave.Browser" = "2";
+    "com.spotify.client" = "S"; # starts in the scratchpad
+  };
+};
+```
+
+This adds the keys Super + S, Super + Tab and Super + Shift + 1 to 9 to yours. For an
+app key that also finds windows in the scratchpad, bind
+`exec-and-forget <path to aerospace-scratchpad> app 'Spotify'`. Allow AeroSpace in System
+Settings > Privacy & Security > Accessibility. The scratchpad uses the same permission.
+
+While it is open, it is a mode called `scratchpad`, with all your keys of `main`.
+
 ## Rules
 
 The windows wait on a workspace of their own, `S`, which is never shown by itself.
@@ -82,20 +109,21 @@ move a window without that, because AeroSpace would add it as another column.
 
 | File | Does |
 |---|---|
-| `Rules.swift` | The scratchpad's state machine: an event and what is on screen in, actions out |
-| `AppStarts.swift` | The state machine for where apps start |
-| `Layout.swift` | How the open scratchpad's windows are arranged |
-| `Commands.swift` | The actions as AeroSpace commands |
-| `Program.swift` | Carries them out. The files above touch nothing themselves |
-| `AeroSpace.swift` | Talks to AeroSpace through its socket |
-| `Windows.swift` | Places windows through Accessibility |
-| `Launcher.swift` | Keeps it running, and reports problems |
+| `src/Rules.swift` | The scratchpad's state machine: an event and what is on screen in, actions out |
+| `src/AppStarts.swift` | The state machine for where apps start |
+| `src/Layout.swift` | How the open scratchpad's windows are arranged |
+| `src/Commands.swift` | The actions as AeroSpace commands |
+| `src/Program.swift` | Carries them out. The files above touch nothing themselves |
+| `src/AeroSpace.swift` | Talks to AeroSpace through its socket |
+| `src/Windows.swift` | Places windows through Accessibility |
+| `src/Launcher.swift` | Keeps it running, and reports problems |
 | `tests/main.swift` | Each rule, then 24,000 random steps |
 | `tests/FakeMac.swift` | Runs the commands on trees of windows like AeroSpace's, and checks what must always be true |
+| `splitting.nix` | The commands that split windows, for all of the above |
+| `module.nix` | Keys, window rules and starting it, for Home Manager |
 
-The tests run whenever the package is built, so also in `just check`. To change a
-rule, change the table, the test and the code together. `run-tests <number>` tries
-other random steps.
+`nix flake check` builds it and runs the tests. To change a rule, change the table, the
+test and the code together.
 
 ## Limits
 
@@ -106,3 +134,7 @@ other random steps.
 - AeroSpace's socket is not a stable interface. If a new version changes it, a
   notification says so.
 - Problems are written to `~/Library/Logs/aerospace-scratchpad.log`.
+
+## License
+
+[MIT](LICENSE)

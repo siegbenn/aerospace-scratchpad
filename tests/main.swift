@@ -2,7 +2,7 @@ import Foundation
 
 // Runs the rules against a stand-in for AeroSpace, see FakeMac.swift. First each rule by itself,
 // then thousands of random steps, after which what must always be true is checked.
-// `just check` runs this.
+// `nix flake check` runs this.
 
 // MARK: Helpers
 
