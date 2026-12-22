@@ -18,10 +18,23 @@ stdenv.mkDerivation {
     swiftc -O -swift-version 5 *.swift -o aerospace-scratchpad
     runHook postBuild
   '';
+  # The window rules. See README.md.
+  doCheck = true;
+  checkPhase = ''
+    runHook preCheck
+    swiftc -O -swift-version 5 Rules.swift tests/main.swift -o run-tests
+    ./run-tests
+    runHook postCheck
+  '';
   installPhase = ''
     runHook preInstall
     install -D aerospace-scratchpad -t $out/bin
     runHook postInstall
   '';
-  meta.mainProgram = "aerospace-scratchpad";
+  meta = {
+    description = "Omarchy-style scratchpad for AeroSpace";
+    license = lib.licenses.mit;
+    platforms = [ "aarch64-darwin" ];
+    mainProgram = "aerospace-scratchpad";
+  };
 }

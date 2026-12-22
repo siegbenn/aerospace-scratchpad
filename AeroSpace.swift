@@ -1,11 +1,13 @@
-import Foundation
+import AppKit
+
+enum ConnectionError: Error { case notRunning, incompatible }
 
 /// An open connection to AeroSpace. Starting its command line tool for every
 /// command would take several times as long.
 final class AeroSpace {
   private let connection: FileHandle
 
-  init?() {
+  init() throws {
     let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
     var address = sockaddr_un()
     address.sun_family = sa_family_t(AF_UNIX)
@@ -19,21 +21,63 @@ final class AeroSpace {
     }
     connection = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     // Both sides start with the version of the protocol.
-    guard result == 0, send(number: 1), readNumber() == 1 else { return nil }
+    guard result == 0, send(number: 1), let version = readNumber() else {
+      throw ConnectionError.notRunning
+    }
+    guard version == 1 else { throw ConnectionError.incompatible }
   }
 
   /// Runs commands together, so nothing is drawn in between, and returns the lines
   /// they printed.
   @discardableResult
   func run(_ commands: [String]) -> [String] {
-    guard request(["eval", commands.joined(separator: "; ")]), let answer = readMessage() else {
+    let text = commands.joined(separator: "; ")
+    guard request(["eval", text]), let answer = readMessage() else {
       exit(1) // AeroSpace quit
+    }
+    // 1 also means that a condition or a check did not hold.
+    if let code = answer["exitCode"] as? Int, code > 1 {
+      log("AeroSpace refused: \(text)\n\(answer["stderr"] as? String ?? "")")
     }
     return (answer["stdout"] as? String ?? "").split(separator: "\n").map(String.init)
   }
 
   @discardableResult
   func run(_ commands: String...) -> [String] { run(commands) }
+
+  /// What AeroSpace shows right now. Always asked for again, because events can
+  /// arrive after things have changed.
+  func look() -> Desktop {
+    let lines = run(
+      "list-modes --current",
+      "list-workspaces --focused",
+      "list-windows --focused --format %{window-id}",
+      "list-windows --all --format "
+        + "'%{window-id} %{window-id-native} %{app-pid} %{workspace} %{window-layout}'")
+    guard lines.count > 1 else {
+      report("The scratchpad does not understand this version of AeroSpace.")
+      exit(1)
+    }
+    var now = Desktop()
+    now.mode = Mode(rawValue: lines[0]) ?? .main
+    now.workspace = lines[1]
+    for line in lines.dropFirst(2) {
+      let words = line.split(separator: " ").map(String.init)
+      guard words.count == 5, let id = Int(words[0]), let native = Int(words[1]),
+        let app = pid_t(words[2])
+      else { continue }
+      now.windows.append(
+        .init(
+          window: Window(id: id, native: native, app: app), workspace: words[3], layout: words[4]))
+    }
+    // No such line on an empty workspace.
+    if lines.count > 2, let id = Int(lines[2]) {
+      now.selected = now.windows.first { $0.window.id == id }?.window
+    }
+    now.activeApp = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    now.area = screenArea()
+    return now
+  }
 
   /// Runs a key's commands, which may start programs, unlike `run`.
   func press(_ key: String, in mode: String) {

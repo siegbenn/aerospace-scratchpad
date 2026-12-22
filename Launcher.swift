@@ -9,7 +9,11 @@ private let files = NSTemporaryDirectory() + "aerospace-scratchpad"
 /// The scratchpad holds this for as long as it runs.
 private func openLock() -> Int32 { open(files + ".lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600) }
 
-func isRunning() -> Bool { flock(openLock(), LOCK_EX | LOCK_NB) != 0 }
+func isRunning() -> Bool {
+  let lock = openLock()
+  defer { close(lock) }
+  return flock(lock, LOCK_EX | LOCK_NB) != 0
+}
 
 func keepRunning() -> Never {
   let lock = openLock()
@@ -17,17 +21,19 @@ func keepRunning() -> Never {
   flock(lock, LOCK_UN)
   try? "\(getpid())".write(toFile: files + ".pid", atomically: true, encoding: .utf8)
 
+  var reported = false
   while true {
-    if let aerospace = AeroSpace() {
-      aerospace.press("a", in: "start")
+    do {
+      try AeroSpace().press("a", in: "start")
       break
-    }
-    usleep(500_000) // AeroSpace is still starting
+    } catch ConnectionError.incompatible {
+      if !reported { report("The scratchpad does not work with this version of AeroSpace.") }
+      reported = true
+    } catch {} // AeroSpace is still starting
+    usleep(500_000)
   }
-  for _ in 1...50 where flock(lock, LOCK_EX | LOCK_NB) == 0 {
-    flock(lock, LOCK_UN)
-    usleep(100_000)
-  }
+  for _ in 1...50 where !isRunning() { usleep(100_000) }
+  if !isRunning() { log("AeroSpace did not start the scratchpad.") }
   flock(lock, LOCK_EX) // waits for the scratchpad to end
   exit(1) // launchd starts both again
 }
@@ -41,4 +47,23 @@ func exitWithLauncher() {
   launcher = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global())
   launcher?.setEventHandler { exit(0) }
   launcher?.resume()
+}
+
+// MARK: Problems
+
+/// To ~/Library/Logs/aerospace-scratchpad.log.
+func log(_ message: String) {
+  let line = "\(Date().formatted(.iso8601)) \(message)\n"
+  let path = NSHomeDirectory() + "/Library/Logs/aerospace-scratchpad.log"
+  let file = open(path, O_CREAT | O_WRONLY | O_APPEND, 0o600)
+  _ = line.withCString { write(file, $0, strlen($0)) }
+  close(file)
+}
+
+/// The same, and as a notification.
+func report(_ message: String) {
+  log(message)
+  let script = "on run argv\ndisplay notification (item 1 of argv) with title \"Scratchpad\"\nend run"
+  _ = try? Process.run(
+    URL(fileURLWithPath: "/usr/bin/osascript"), arguments: ["-e", script, message])
 }
