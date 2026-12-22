@@ -57,7 +57,7 @@ scratchpad. macOS remembers one window per app, and it is often the wrong one.
 | Super + S | Opens, unless it is empty | Closes |
 | One of its windows is selected | Opens with it in front, if its app has no window elsewhere | Selects it |
 | A window behind it is selected | | Closes |
-| Another workspace is selected | | Closes, then goes there |
+| A workspace key, also for the one you are on | | Closes, then goes there |
 | An app key | The same | Selects its window, and closes for other apps |
 | A new window from one of its apps | An ordinary window | Joins it |
 | A new window from another app | An ordinary window | Closes |
@@ -119,7 +119,7 @@ move a window without that, because AeroSpace would add it as another column.
 | `src/Launcher.swift` | Keeps it running, and reports problems |
 | `tests/main.swift` | Each rule, then 24,000 random steps |
 | `tests/FakeMac.swift` | Runs the commands on trees of windows like AeroSpace's, and checks what must always be true |
-| `splitting.nix` | The commands that split windows, for all of the above |
+| `commands.nix` | AeroSpace commands that the keys, the program and the tests share |
 | `module.nix` | Keys, window rules and starting it, for Home Manager |
 
 `nix flake check` builds it and runs the tests. To change a rule, change the table, the

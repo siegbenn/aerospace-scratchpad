@@ -1,8 +1,9 @@
 import Foundation
 
-/// From splitting.nix, through package.nix.
+/// From commands.nix, through package.nix.
 let split = command("SPLIT")
 let move = command("MOVE")
+let closeAndGo = command("GO")
 
 private func command(_ name: String) -> String {
   guard let text = ProcessInfo.processInfo.environment[name] else {
@@ -365,6 +366,11 @@ struct FakeMac {
 
   mutating func click(_ id: Int) { aerospace.select(id); settle() }
   mutating func go(_ workspace: String) { you(["workspace \(workspace)"]) }
+  /// Super + 1 to 9.
+  mutating func goKey(_ workspace: String) {
+    let isOpen = now.mode == .scratchpad
+    you([isOpen ? closeAndGo.replacingOccurrences(of: "WORKSPACE", with: workspace) : "workspace \(workspace)"])
+  }
   mutating func press(_ mode: Mode) { you(["mode \(mode.rawValue)"]) }
   mutating func send(_ id: Int) {
     shouldBeHome.remove(id)

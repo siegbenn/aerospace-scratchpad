@@ -31,7 +31,7 @@ private func commands(for action: Action, split: String) -> [String] {
     ]
   case .tile(_, let workspace, let follow):
     // AeroSpace adds a moved window at the end, but tiles a floating one beside the
-    // last one used. So it floats for an instant, like in splitting.nix.
+    // last one used. So it floats for an instant, like in commands.nix.
     [
       "move-node-to-workspace \(follow ? "--focus-follows-window " : "")\(workspace)",
       "layout floating", "layout tiling", split,

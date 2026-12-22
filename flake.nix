@@ -15,8 +15,8 @@
       # For Home Manager, next to `programs.aerospace`.
       homeModules.default = ./module.nix;
 
-      # The AeroSpace commands that split windows.
-      lib = import ./splitting.nix;
+      # AeroSpace commands, for keys of your own.
+      lib = import ./commands.nix;
 
       checks.${system}.default = self.packages.${system}.default;
       formatter.${system} = pkgs.nixfmt-tree;

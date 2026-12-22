@@ -198,6 +198,17 @@ test("an app with a window outside goes there, on any workspace") {
 
 // MARK: While it is open
 
+test("Super + 1 closes it on workspace 1 too") {
+  $0.press(.scratchpad)
+  $0.goKey("1")
+  expect($0.open.isEmpty && $0.now.workspace == "1" && $0.now.selected?.id == 1, "closed")
+}
+test("the next workspace closes it, also if there is no other") {
+  $0.press(.scratchpad)
+  $0.key(.next)
+  expect($0.open.isEmpty && $0.now.workspace == "1", "closed")
+}
+
 test("arrow keys stay inside it") {
   $0.press(.scratchpad)
   $0.click(3)
@@ -483,7 +494,14 @@ for round in 1...400 {
       nextID += count
     case 3: mac.close(id)
     case 4: mac.click(id)
-    case 5: mac.go(workspace)
+    case 5:
+      let isAlone = mac.late == nil
+      guard workspace != scratchpadWorkspace, Bool.random(using: &random) else {
+        mac.go(workspace)
+        break
+      }
+      mac.goKey(workspace)
+      if isAlone { expect(mac.open.isEmpty && mac.now.workspace == workspace, "goes there") }
     case 6, 7, 8: mac.press(mac.now.mode == .main ? .scratchpad : .main)
     case 9, 10: if let selected = mac.now.selected { mac.send(selected.id) }
     case 11: mac.key(.appKey(app: ids.isEmpty ? nil : app, bundle: "app\(app)"))

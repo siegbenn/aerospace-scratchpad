@@ -5,7 +5,7 @@
   apple-sdk_27,
 }:
 let
-  splitting = import ./splitting.nix;
+  commands = import ./commands.nix;
 in
 stdenv.mkDerivation {
   pname = "aerospace-scratchpad";
@@ -27,8 +27,9 @@ stdenv.mkDerivation {
   # The window rules. See README.md.
   doCheck = true;
   env = {
-    SPLIT = splitting.split;
-    MOVE = splitting.moveTo "WORKSPACE";
+    SPLIT = commands.split;
+    MOVE = commands.moveTo "WORKSPACE";
+    GO = commands.closeAndGo "WORKSPACE";
   };
   checkPhase = ''
     runHook preCheck

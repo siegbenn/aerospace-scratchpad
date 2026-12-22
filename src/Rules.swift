@@ -126,7 +126,8 @@ struct Scratchpad {
       return open(selecting: window, now)
 
     case (.appKey(let app, let bundle), _): return appKey(app, bundle, now)
-    case (.back, _): return previousWorkspace.map { [.show(workspace: $0)] } ?? []
+    // Closes first, as this may be the workspace you are on.
+    case (.back, _): return previousWorkspace.map { close(now) + [.show(workspace: $0)] } ?? []
     case (.next, _): return next(now)
 
     case (.take(let target), .open(let windows, _)):
@@ -357,10 +358,10 @@ struct Scratchpad {
     return close(now) + [.openApp]
   }
 
-  private func next(_ now: Desktop) -> [Action] {
+  private mutating func next(_ now: Desktop) -> [Action] {
     let used = Set(now.windows.map(\.workspace)).subtracting([scratchpadWorkspace]).sorted()
     let next = used.first { $0 > workspace } ?? used.first
-    return next.map { [.show(workspace: $0)] } ?? []
+    return next.map { close(now) + [.show(workspace: $0)] } ?? []
   }
 
   private mutating func resize(to size: CGFloat, _ now: Desktop) -> [Action] {

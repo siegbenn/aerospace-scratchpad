@@ -8,7 +8,7 @@
 }:
 let
   cfg = config.programs.aerospace-scratchpad;
-  splitting = import ./splitting.nix;
+  commands = import ./commands.nix;
   run = arguments: "exec-and-forget ${lib.getExe cfg.package} ${arguments}";
 
   workspaces = map toString (lib.range 1 9);
@@ -30,6 +30,7 @@ let
     equal = run "grow";
     "0" = run "reset-size";
   }
+  // lib.genAttrs workspaces commands.closeAndGo
   // lib.genAttrs' workspaces (n: lib.nameValuePair "shift-${n}" (run "take ${n}"))
   // lib.genAttrs directions (d: run "focus ${d}")
   // lib.genAttrs' directions (d: lib.nameValuePair "shift-${d}" (run "swap ${d}"));
@@ -74,11 +75,11 @@ in
         ++ [
           {
             "if" = "test %{window-layout} = h_tiles";
-            run = splitting.splitRow;
+            run = commands.splitRow;
           }
           {
             "if" = "test %{window-layout} = v_tiles";
-            run = splitting.splitColumn;
+            run = commands.splitColumn;
           }
         ]
       );
@@ -90,9 +91,7 @@ in
         "${cfg.modifier}-tab" = run "back";
         "${cfg.modifier}-shift-tab" = run "next";
       }
-      // lib.genAttrs' workspaces (
-        n: lib.nameValuePair "${cfg.modifier}-shift-${n}" (splitting.moveTo n)
-      );
+      // lib.genAttrs' workspaces (n: lib.nameValuePair "${cfg.modifier}-shift-${n}" (commands.moveTo n));
 
       # Open, it is a mode of its own: the menu bar shows (S), and a few keys differ.
       mode.scratchpad.binding =
@@ -101,7 +100,7 @@ in
 
       # Never switched to. The scratchpad's launcher runs this, because what AeroSpace
       # starts gets the Accessibility permission that sizing windows needs.
-      mode.start.binding.a = run "run '${splitting.split}' ${
+      mode.start.binding.a = run "run '${commands.split}' ${
         toString (lib.mapAttrsToList (app: workspace: "${app}=${workspace}") cfg.appWorkspaces)
       }";
     };

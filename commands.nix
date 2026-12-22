@@ -1,5 +1,4 @@
-# The AeroSpace commands that split windows. The configuration, the program and the
-# tests all use these.
+# AeroSpace commands that the keys, the program and the tests share.
 rec {
   # A new window splits the focused one, alternating direction. A lone pair stays
   # side by side: `resize width +0` changes nothing, but fails when there is no
@@ -17,4 +16,8 @@ rec {
     "move-node-to-workspace --focus-follows-window --fail-if-noop ${workspace}"
     + " && test %{window-layout} ~= '^[hv]_'"
     + " && layout floating && layout tiling && (${split})";
+
+  # Super + 1 to 9 while the scratchpad is open. Going to the workspace you are on
+  # changes nothing, so this closes the scratchpad first.
+  closeAndGo = workspace: "mode main && workspace ${workspace}";
 }
