@@ -7,11 +7,12 @@ final class Program {
   private var now: Desktop
   private var pad: Scratchpad
 
-  init(_ aerospace: AeroSpace, split: String) {
+  init(_ aerospace: AeroSpace, split: String, homes: [String: String]) {
     self.aerospace = aerospace
     self.split = split
     now = aerospace.look()
-    pad = Scratchpad(now, leftOpen: UserDefaults.standard.array(forKey: "open") as? [Int] ?? [])
+    pad = Scratchpad(
+      now, leftOpen: UserDefaults.standard.array(forKey: "open") as? [Int] ?? [], homes: homes)
     handle(.changed)
   }
 
@@ -23,9 +24,10 @@ final class Program {
     }
     let actions = pad.handle(event, now)
 
-    // Together, so that nothing is drawn in between.
-    let commands = actions.flatMap(command)
-    let answer = commands.isEmpty ? [] : aerospace.run(commands)
+    var answer: [String] = []
+    for request in requests(for: actions, split: split) {
+      answer = aerospace.run(request.commands, window: request.window)
+    }
     for action in actions {
       switch action {
       case .catchSelected:
@@ -51,27 +53,8 @@ final class Program {
     let running = NSWorkspace.shared.runningApplications.first {
       $0.bundleURL?.standardizedFileURL == url
     }
-    handle(.appKey(app: running?.processIdentifier), app: url)
-  }
-
-  private func command(_ action: Action) -> [String] {
-    switch action {
-    case .float(let id): ["layout --window-id \(id) floating"]
-    case .move(let id, let workspace): ["move-node-to-workspace --window-id \(id) \(workspace)"]
-    case .select(let id): ["focus --window-id \(id)"]
-    case .show(let workspace): ["workspace \(workspace)"]
-    case .mode(let mode): ["mode \(mode.rawValue)"]
-    case .tileSelected(let workspace):
-      (workspace.map { ["move-node-to-workspace --focus-follows-window \($0)"] } ?? [])
-        + ["layout tiling", split]
-    case .catchSelected(let workspace):
-      [
-        "test %{workspace} = \(scratchpadWorkspace) && layout floating"
-          + " && move-node-to-workspace --focus-follows-window \(workspace)"
-          + " && list-windows --focused --format %{window-id}"
-      ]
-    case .place, .openApp, .deselectApp: []
-    }
+    let bundle = Bundle(url: url)?.bundleIdentifier ?? ""
+    handle(.appKey(app: running?.processIdentifier, bundle: bundle), app: url)
   }
 }
 

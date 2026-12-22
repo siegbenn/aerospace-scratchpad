@@ -1,141 +1,8 @@
 import Foundation
 
-// Runs the rules against a small stand-in for AeroSpace. First each rule by itself,
+// Runs the rules against a stand-in for AeroSpace, see FakeMac.swift. First each rule by itself,
 // then thousands of random steps, after which what must always be true is checked.
 // `just check` runs this.
-
-/// Does what AeroSpace and macOS would, as far as the rules depend on it.
-struct FakeMac {
-  var now = Desktop(area: CGRect(x: 0, y: 33, width: 1512, height: 949))
-  var pad: Scratchpad
-  var frames: [Window: CGRect] = [:]
-  var recent: [Window] = [] // last used first
-  var openedApp = false
-
-  init() { pad = Scratchpad(now, leftOpen: []) }
-
-  // MARK: What you do
-
-  mutating func new(_ id: Int, app: Int32, floating: Bool = false) {
-    let window = Window(id: id, native: id + 1000, app: app)
-    now.windows.append(
-      .init(window: window, workspace: now.workspace, layout: floating ? "floating" : "h_tiles"))
-    select(id)
-    settle()
-  }
-  mutating func click(_ id: Int) { select(id); settle() }
-  mutating func go(_ workspace: String) { show(workspace); settle() }
-  mutating func press(_ mode: Mode) { now.mode = mode; settle() }
-  mutating func send(_ id: Int) { move(id, to: scratchpadWorkspace); reselect(); settle() }
-  mutating func close(_ id: Int) {
-    now.windows.removeAll { $0.window.id == id }
-    recent.removeAll { $0.id == id }
-    reselect()
-    settle()
-  }
-  mutating func key(_ event: Event) { run(pad.handle(event, now)); settle() }
-  /// The Dock or Command + Tab. The program may hear of it before AeroSpace acts.
-  mutating func activate(_ app: Int32, early: Bool = true) {
-    guard let window = recent.first(where: { $0.app == app }) else { return }
-    let before = now
-    select(window.id)
-    if early { run(pad.handle(.activated(app: app), before), before) }
-    settle()
-  }
-
-  // MARK: What the rules ask for
-
-  mutating func settle() {
-    for _ in 1...10 {
-      let actions = pad.handle(.changed, now)
-      if actions.isEmpty { return }
-      run(actions)
-    }
-    fail("never settles")
-  }
-
-  private mutating func run(_ actions: [Action], _ seen: Desktop? = nil) {
-    for action in actions {
-      switch action {
-      case .float(let id): update(id) { $0.layout = "floating" }
-      case .move(let id, let workspace): move(id, to: workspace)
-      case .select(let id): select(id)
-      case .show(let workspace): show(workspace)
-      case .mode(let mode): now.mode = mode
-      case .tileSelected(let workspace):
-        guard let id = now.selected?.id else { break }
-        if let workspace { move(id, to: workspace); now.workspace = workspace }
-        update(id) { $0.layout = "h_tiles" }
-        select(id)
-      case .catchSelected(let workspace):
-        guard now.workspace == scratchpadWorkspace, let id = now.selected?.id else { break }
-        update(id) { $0.layout = "floating"; $0.workspace = workspace }
-        select(id)
-        run(pad.handle(.caught(id: id), seen ?? now))
-      case .place(let placements, let behind):
-        for item in placements { frames[item.window] = item.frame }
-        expect(Set(placements.map(\.window)).isDisjoint(with: behind), "behind and in front")
-      case .openApp: openedApp = true
-      case .deselectApp: now.activeApp = nil
-      }
-    }
-    reselect()
-  }
-
-  private mutating func update(_ id: Int, _ change: (inout Desktop.Placed) -> Void) {
-    if let i = now.windows.firstIndex(where: { $0.window.id == id }) { change(&now.windows[i]) }
-  }
-  private mutating func move(_ id: Int, to workspace: String) {
-    update(id) { $0.workspace = workspace }
-  }
-  private mutating func select(_ id: Int) {
-    guard let placed = now.windows.first(where: { $0.window.id == id }) else { return }
-    recent = [placed.window] + recent.filter { $0 != placed.window }
-    now.workspace = placed.workspace
-    now.activeApp = placed.window.app
-    now.selected = placed.window
-  }
-  private mutating func show(_ workspace: String) {
-    now.workspace = workspace
-    reselect()
-  }
-  /// AeroSpace selects the last used window that is left on the workspace.
-  private mutating func reselect() {
-    let here = now.windows(on: now.workspace)
-    if let selected = now.selected, here.contains(selected) { return }
-    now.selected = recent.first(where: here.contains)
-    if let selected = now.selected { now.activeApp = selected.app }
-  }
-
-  // MARK: What must always be true
-
-  func check(_ story: @autoclosure () -> String) {
-    func must(_ condition: Bool, _ rule: String) {
-      if !condition { fail("\(rule)\nafter: \(story())\nstate: \(pad.state)\non screen: \(now)") }
-    }
-    must(now.workspace != scratchpadWorkspace, "the scratchpad's workspace is never shown")
-    must(now.workspace == pad.workspace, "the rules know the workspace")
-    must(pad.previousWorkspace != scratchpadWorkspace, "going back never leads to it")
-    switch pad.state {
-    case .closed:
-      must(now.mode == .main, "closed: main mode")
-      let left = now.windows.filter {
-        $0.layout == "floating" && $0.workspace != scratchpadWorkspace && frames[$0.window] != nil
-      }
-      must(left.isEmpty, "closed: none of its windows float on a workspace")
-    case .open(let windows, let behind):
-      must(now.mode == .scratchpad, "open: scratchpad mode")
-      must(!windows.isEmpty, "open: has windows")
-      must(Set(windows).count == windows.count, "open: no window twice")
-      must(now.selected.map(windows.contains) == true, "open: one of its windows is selected")
-      must(behind.isDisjoint(with: windows), "open: not also behind")
-      for window in windows {
-        must(now.layout(of: window, on: now.workspace) == "floating", "open: they float here")
-        must(frames[window].map(now.area.contains) == true, "open: they are on screen")
-      }
-    }
-  }
-}
 
 // MARK: Helpers
 
@@ -148,11 +15,12 @@ func expect(_ condition: Bool, _ message: String) { if !condition { fail(message
 func test(_ title: String, _ steps: (inout FakeMac) -> Void) {
   name = title
   var mac = FakeMac()
+  mac.story = [title]
   for id in 1...3 { mac.new(id, app: Int32(id)) }
   mac.send(2)
   mac.send(3)
   steps(&mac)
-  mac.check(title)
+  mac.check()
   count += 1
 }
 
@@ -161,9 +29,9 @@ extension FakeMac {
     if case .open(let windows, _) = pad.state { return windows.map(\.id) }
     return []
   }
-  func isAt(_ id: Int, _ workspace: String, _ layout: String = "floating") -> Bool {
+  func isAt(_ id: Int, _ workspace: String, tiled: Bool = false) -> Bool {
     now.windows.contains {
-      $0.window.id == id && $0.workspace == workspace && $0.layout == layout
+      $0.window.id == id && $0.workspace == workspace && $0.isFloating != tiled
     }
   }
   func frame(_ id: Int) -> CGRect { frames.first { $0.key.id == id }?.value ?? .null }
@@ -185,7 +53,7 @@ test("Super + S with nothing waiting does nothing") {
   expect($0.now.mode == .main && $0.open.isEmpty, "closed")
 }
 test("an app key opens it with that app selected") {
-  $0.key(.appKey(app: 3))
+  $0.key(.appKey(app: 3, bundle: ""))
   expect($0.open == [2, 3] && $0.now.selected?.id == 3 && !$0.openedApp, "open")
 }
 test("the Dock opens it, however early it is noticed") {
@@ -198,15 +66,15 @@ test("the Dock opens it, however early it is noticed") {
 test("opening never shows its own workspace, not even for a moment") {
   expect($0.pad.handle(.activated(app: 2), $0.now) == [.catchSelected(to: "1")], "Dock")
   expect($0.pad.handle(.activated(app: 1), $0.now) == [], "only for its own apps")
-  let actions = $0.pad.handle(.appKey(app: 2), $0.now)
-  let (move, select) = (actions.firstIndex(of: .move(2, to: "1")), actions.firstIndex(of: .select(2)))
+  let actions = $0.pad.handle(.appKey(app: 2, bundle: ""), $0.now)
+  let move = actions.firstIndex(of: .float(2, on: "1"))
+  let select = actions.firstIndex(of: .select(2))
   expect(move != nil && select != nil && move! < select!, "app key: moves it, then selects it")
-  $0.now.mode = .main
-  $0.pad = Scratchpad($0.now, leftOpen: [])
+  $0.restart()
 }
 test("it opens over an empty workspace") {
   $0.go("7")
-  $0.key(.appKey(app: 2))
+  $0.key(.appKey(app: 2, bundle: ""))
   expect($0.now.workspace == "7" && $0.open == [2, 3], "open")
 }
 test("going to its workspace opens it over the current one") {
@@ -248,12 +116,12 @@ test("another workspace closes it") {
 }
 test("the key of an app that is not in it closes it") {
   $0.press(.scratchpad)
-  $0.key(.appKey(app: 1))
+  $0.key(.appKey(app: 1, bundle: ""))
   expect($0.open.isEmpty && $0.openedApp, "closed")
 }
 test("the key of an app that is not running closes it") {
   $0.press(.scratchpad)
-  $0.key(.appKey(app: nil))
+  $0.key(.appKey(app: nil, bundle: ""))
   expect($0.open.isEmpty && $0.openedApp, "closed")
 }
 test("closing its last window closes it") {
@@ -262,6 +130,70 @@ test("closing its last window closes it") {
   expect($0.frame(3).width > 1200, "the other one gets the room")
   $0.close(3)
   expect($0.open.isEmpty, "closed")
+}
+
+test("it does not open itself again when the same app is behind it") {
+  $0.echoesAreEarly = true
+  $0.hasEchoes = true
+  $0.new(21, app: 2)
+  $0.press(.scratchpad)
+  $0.click(2)
+  $0.click(3)
+  $0.now.time += 9
+  $0.press(.main)
+  expect($0.open.isEmpty && $0.now.selected?.id == 21, "stays closed")
+}
+test("nor when that app was also selected in it") {
+  $0.new(21, app: 2)
+  $0.press(.scratchpad)
+  $0.click(2)
+  $0.now.time += 9
+  $0.hasEchoes = true
+  $0.press(.main)
+  expect($0.open.isEmpty && $0.now.selected?.id == 21, "stays closed")
+}
+test("nor when you go to a workspace with that app") {
+  $0.new(21, app: 2)
+  $0.go("5")
+  $0.new(4, app: 4)
+  $0.press(.scratchpad)
+  $0.click(2)
+  $0.click(4)
+  $0.now.time += 9
+  $0.hasEchoes = true
+  $0.go("1")
+  expect($0.open.isEmpty && $0.now.selected?.id == 21, "stays closed")
+}
+test("it goes back to your window, not to one that opened behind it") {
+  $0.click(2)
+  $0.click(1)
+  $0.now.time += 9
+  $0.hasEchoes = true
+  $0.add(21, app: 2)
+  $0.add(22, app: 2, inBackground: true)
+  $0.settle()
+  expect($0.open.isEmpty && $0.now.selected?.id == 21, "yours")
+}
+test("Super + S opens it, even while macOS reports the wrong window") {
+  $0.new(21, app: 2)
+  var now = $0.now
+  now.workspace = scratchpadWorkspace
+  now.selected = now.windows.first { $0.window.id == 2 }?.window
+  now.mode = .scratchpad
+  var pad = $0.pad
+  expect(pad.handle(.changed, now).contains(.select(2)), "opens")
+}
+test("an app with a window outside goes there, on any workspace") {
+  $0.new(21, app: 2)
+  $0.go("3")
+  $0.new(4, app: 4)
+  $0.activate(2)
+  expect($0.open.isEmpty && $0.now.selected?.id == 21, "the Dock")
+  $0.click(4)
+  $0.click(2)
+  expect($0.open.isEmpty && $0.now.selected?.id == 21, "its other window")
+  $0.press(.scratchpad)
+  expect($0.open.contains(2), "but Super + S opens it")
 }
 
 // MARK: While it is open
@@ -322,7 +254,7 @@ test("a new window from one of its apps joins it") {
 test("a new window from another app closes it") {
   $0.press(.scratchpad)
   $0.new(4, app: 4)
-  expect($0.open.isEmpty && $0.isAt(4, "1", "h_tiles"), "closed")
+  expect($0.open.isEmpty && $0.isAt(4, "1", tiled: true), "closed")
 }
 test("a window sent back leaves the others open") {
   $0.press(.scratchpad)
@@ -339,13 +271,13 @@ test("a window is taken out here") {
   $0.press(.scratchpad)
   $0.click(3)
   $0.key(.take(to: nil))
-  expect($0.isAt(3, "1", "h_tiles") && $0.isAt(2, "S") && $0.open.isEmpty, "taken")
+  expect($0.isAt(3, "1", tiled: true) && $0.isAt(2, "S") && $0.open.isEmpty, "taken")
 }
 test("a window is taken to another workspace") {
   $0.press(.scratchpad)
   $0.click(3)
   $0.key(.take(to: "7"))
-  expect($0.isAt(3, "7", "h_tiles") && $0.now.workspace == "7" && $0.open.isEmpty, "taken")
+  expect($0.isAt(3, "7", tiled: true) && $0.now.workspace == "7" && $0.open.isEmpty, "taken")
   $0.key(.back)
   expect($0.now.workspace == "1", "back works after it")
 }
@@ -355,8 +287,8 @@ test("a window is taken to another workspace") {
 test("last and next workspace skip it") {
   $0.new(4, app: 4)
   $0.go("5")
-  $0.new(5, app: 5)
-  $0.key(.appKey(app: 2))
+  $0.new(5, app: 7)
+  $0.key(.appKey(app: 2, bundle: ""))
   $0.press(.main)
   $0.key(.back)
   expect($0.now.workspace == "1", "back")
@@ -367,13 +299,12 @@ test("last and next workspace skip it") {
 }
 test("an app with a window elsewhere goes to that one") {
   $0.new(4, app: 2)
-  $0.key(.appKey(app: 2))
+  $0.key(.appKey(app: 2, bundle: ""))
   expect($0.openedApp && $0.open.isEmpty, "not the scratchpad")
 }
 test("a restart while open keeps its windows together") {
   $0.press(.scratchpad)
-  $0.pad = Scratchpad($0.now, leftOpen: [2, 3])
-  $0.settle()
+  $0.restart()
   expect($0.open == [2, 3], "still open")
   $0.press(.main)
   expect($0.isAt(2, "S") && $0.isAt(3, "S"), "put away")
@@ -381,6 +312,129 @@ test("a restart while open keeps its windows together") {
 test("an app is only deselected when it hides on an empty workspace") {
   $0.go("7")
   expect($0.now.activeApp == nil, "deselected")
+}
+
+// MARK: Where apps start
+
+test("an app starts on its workspace, and takes you there") {
+  $0.new(5, app: 5)
+  expect($0.isAt(5, "2", tiled: true) && $0.now.workspace == "2" && $0.now.selected?.id == 5, "there")
+  $0.key(.back)
+  expect($0.now.workspace == "1", "back returns to where you were")
+}
+test("a settled app's new windows open where you are") {
+  $0.new(5, app: 5)
+  $0.go("1")
+  $0.now.time += AppStarts.duration
+  $0.new(50, app: 5)
+  expect($0.isAt(50, "1", tiled: true) && $0.now.workspace == "1", "the second one stays")
+}
+test("a window you moved stays, until the app starts again") {
+  $0.new(5, app: 5)
+  $0.send(5)
+  $0.press(.scratchpad)
+  $0.press(.main)
+  expect($0.isAt(5, "S"), "stays in the scratchpad")
+  $0.close(5)
+  $0.go("3")
+  $0.new(50, app: 5)
+  expect($0.isAt(50, "2", tiled: true), "starts there again")
+}
+test("starting one closes the scratchpad") {
+  $0.press(.scratchpad)
+  $0.new(5, app: 5)
+  expect($0.open.isEmpty && $0.isAt(2, "S") && $0.now.workspace == "2", "closed")
+}
+test("an app can start in the scratchpad") {
+  for _ in 1...2 { // closed, then open
+    $0.new(6, app: 6)
+    expect($0.open.contains(6) && $0.now.selected?.id == 6 && $0.now.workspace == "1", "open")
+    $0.close(6)
+    if $0.open.isEmpty { $0.press(.scratchpad) }
+  }
+}
+test("one that opens in the background does not take you along") {
+  $0.new(5, app: 5, inBackground: true)
+  expect($0.isAt(5, "2", tiled: true) && $0.now.workspace == "1", "2")
+  $0.new(6, app: 6, inBackground: true)
+  expect($0.isAt(6, "S") && $0.open.isEmpty, "the scratchpad")
+}
+test("a dialog that comes first still floats") {
+  $0.new(5, app: 5, floating: true)
+  expect($0.isAt(5, "2") && $0.now.workspace == "2", "floats")
+}
+test("an app key goes to the workspace before it opens the app") {
+  let actions = $0.pad.handle(.appKey(app: nil, bundle: "app5"), $0.now)
+  expect(actions == [.show(workspace: "2"), .openApp], "first there")
+}
+test("a restart moves nothing") {
+  $0.new(5, app: 5)
+  $0.moveTo("1")
+  $0.restart()
+  expect($0.isAt(5, "1", tiled: true), "stays")
+}
+test("windows that open together all go there") {
+  $0.new([51, 52, 53], app: 5)
+  for id in [51, 52, 53] { expect($0.isAt(id, "2", tiled: true), "all three") }
+  expect($0.now.workspace == "2" && $0.now.selected?.id == 53, "with the last one selected")
+}
+test("also one that appears while another is on its way") {
+  $0.late = (52, 5)
+  $0.new(51, app: 5)
+  expect($0.isAt(51, "2", tiled: true) && $0.isAt(52, "2", tiled: true), "both")
+}
+test("also one that appears a moment later, when you have left") {
+  $0.new(51, app: 5)
+  $0.go("1")
+  $0.now.time += 1
+  $0.new(52, app: 5)
+  expect($0.isAt(52, "2", tiled: true), "still starting")
+  $0.go("1")
+  $0.now.time += AppStarts.duration
+  $0.new(53, app: 5)
+  expect($0.isAt(53, "1", tiled: true), "settled")
+}
+test("two apps can start at once") {
+  $0.now.time += 9
+  $0.add(51, app: 5)
+  $0.add(61, app: 6)
+  $0.settle()
+  expect($0.isAt(51, "2", tiled: true) && $0.open.contains(61), "each to its own")
+}
+test("two new windows both join the scratchpad") {
+  $0.press(.scratchpad)
+  $0.new([41, 42], app: 2)
+  expect($0.open == [2, 3, 41, 42], "both")
+}
+test("a starting app's window stays behind the scratchpad, not in it") {
+  $0.go("2")
+  $0.new(51, app: 5)
+  $0.send(51)
+  $0.press(.scratchpad)
+  $0.new(52, app: 5, inBackground: true)
+  expect($0.isAt(52, "2", tiled: true) && !$0.open.contains(52), "behind")
+}
+test("a starting app's window does not join the scratchpad on its way") {
+  $0.new(51, app: 5)
+  $0.send(51)
+  $0.go("1")
+  $0.press(.scratchpad)
+  $0.click(2)
+  $0.new(52, app: 5, inBackground: true)
+  expect($0.isAt(52, "2", tiled: true) && $0.open.contains(51), "goes to its workspace")
+}
+test("a window that joins just as the scratchpad closes goes with it") {
+  $0.press(.scratchpad)
+  $0.add(4, app: 2, inBackground: true)
+  $0.click(1)
+  expect($0.isAt(4, "S") && $0.open.isEmpty, "put away")
+}
+test("a moved window splits the last one used") {
+  $0.go("2")
+  for id in 11...13 { $0.new(id, app: 1) }
+  $0.go("1")
+  $0.new([51, 52], app: 5, inBackground: true)
+  expect($0.tree("2") == "h[11 v[12 h[13 v[51 52]]]]", $0.tree("2"))
 }
 
 // MARK: Anything, in any order
@@ -402,24 +456,37 @@ var steps = 0
 for round in 1...400 {
   name = "random round \(round)"
   var mac = FakeMac()
-  var story: [String] = []
+  mac.hasEchoes = round.isMultiple(of: 2)
+  mac.echoesAreEarly = round.isMultiple(of: 4)
   var nextID = 1
   for _ in 1...60 {
     let ids = mac.now.windows.map(\.window.id)
     let id = ids.randomElement(using: &random) ?? 0
-    let app = Int32.random(in: 1...4, using: &random)
+    let app = Int32.random(in: 1...6, using: &random)
     let workspace = ["1", "2", "3", scratchpadWorkspace].randomElement(using: &random)!
     let direction = [Direction.left, .right, .up, .down].randomElement(using: &random)!
-    let choice = Int.random(in: 0...19, using: &random)
-    story.append("\(choice)(\(id), app \(app), \(workspace), \(direction))")
+    let choice = Int.random(in: 0...20, using: &random)
+    mac.story.append("\(choice)(\(id), app \(app), \(workspace), \(direction))")
+    mac.now.time += [0, 0.05, 1, 4].randomElement(using: &random)!
+    if ids.count < 8, choice.isMultiple(of: 4) {
+      mac.late = (nextID, app)
+      nextID += 1
+    }
     switch choice {
-    case 0, 1: if ids.count < 7 { mac.new(nextID, app: app, floating: nextID % 5 == 0); nextID += 1 }
-    case 2: mac.close(id)
-    case 3, 4: mac.click(id)
+    case 0, 1, 2:
+      guard ids.count < 8 else { break }
+      let count = Int.random(in: 1...3, using: &random)
+      let floats = Int.random(in: 0...5, using: &random) == 0
+      mac.new(
+        Array(nextID..<nextID + count), app: app, floating: floats,
+        inBackground: Int.random(in: 0...4, using: &random) == 0)
+      nextID += count
+    case 3: mac.close(id)
+    case 4: mac.click(id)
     case 5: mac.go(workspace)
     case 6, 7, 8: mac.press(mac.now.mode == .main ? .scratchpad : .main)
     case 9, 10: if let selected = mac.now.selected { mac.send(selected.id) }
-    case 11: mac.key(.appKey(app: ids.isEmpty ? nil : app))
+    case 11: mac.key(.appKey(app: ids.isEmpty ? nil : app, bundle: "app\(app)"))
     case 12: mac.activate(app, early: Bool.random(using: &random))
     case 13: mac.key(.take(to: workspace == scratchpadWorkspace ? nil : workspace))
     case 14: mac.key(.focus(direction))
@@ -427,9 +494,11 @@ for round in 1...400 {
     case 16: mac.key([.fill, .turn].randomElement(using: &random)!)
     case 17: mac.key([.grow, .shrink, .resetSize].randomElement(using: &random)!)
     case 18: mac.key([.back, .next].randomElement(using: &random)!)
-    default: mac.pad = Scratchpad(mac.now, leftOpen: mac.open); mac.settle()
+    case 19:
+      if mac.now.mode == .main, workspace != scratchpadWorkspace { mac.moveTo(workspace) }
+    default: mac.restart()
     }
-    mac.check(story.joined(separator: ", "))
+    mac.check()
     steps += 1
   }
 }

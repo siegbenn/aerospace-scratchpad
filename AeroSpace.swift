@@ -28,11 +28,12 @@ final class AeroSpace {
   }
 
   /// Runs commands together, so nothing is drawn in between, and returns the lines
-  /// they printed.
+  /// they printed. Those that do not name a window act on this one, or else on the
+  /// selected one.
   @discardableResult
-  func run(_ commands: [String]) -> [String] {
+  func run(_ commands: [String], window: Int? = nil) -> [String] {
     let text = commands.joined(separator: "; ")
-    guard request(["eval", text]), let answer = readMessage() else {
+    guard request(["eval", text], window: window), let answer = readMessage() else {
       exit(1) // AeroSpace quit
     }
     // 1 also means that a condition or a check did not hold.
@@ -53,7 +54,7 @@ final class AeroSpace {
       "list-workspaces --focused",
       "list-windows --focused --format %{window-id}",
       "list-windows --all --format "
-        + "'%{window-id} %{window-id-native} %{app-pid} %{workspace} %{window-layout}'")
+        + "'%{window-id} %{window-id-native} %{app-pid} %{workspace} %{window-layout} %{app-bundle-id}'")
     guard lines.count > 1 else {
       report("The scratchpad does not understand this version of AeroSpace.")
       exit(1)
@@ -63,12 +64,13 @@ final class AeroSpace {
     now.workspace = lines[1]
     for line in lines.dropFirst(2) {
       let words = line.split(separator: " ").map(String.init)
-      guard words.count == 5, let id = Int(words[0]), let native = Int(words[1]),
+      guard words.count == 6, let id = Int(words[0]), let native = Int(words[1]),
         let app = pid_t(words[2])
       else { continue }
       now.windows.append(
         .init(
-          window: Window(id: id, native: native, app: app), workspace: words[3], layout: words[4]))
+          window: Window(id: id, native: native, app: app), workspace: words[3], layout: words[4],
+          bundle: words[5]))
     }
     // No such line on an empty workspace.
     if lines.count > 2, let id = Int(lines[2]) {
@@ -76,6 +78,7 @@ final class AeroSpace {
     }
     now.activeApp = NSWorkspace.shared.frontmostApplication?.processIdentifier
     now.area = screenArea()
+    now.time = ProcessInfo.processInfo.systemUptime
     return now
   }
 
@@ -95,9 +98,9 @@ final class AeroSpace {
 
   // MARK: Messages: a length, then JSON
 
-  private func request(_ arguments: [String]) -> Bool {
+  private func request(_ arguments: [String], window: Int? = nil) -> Bool {
     let request: [String: Any] = [
-      "args": arguments, "stdin": "", "windowId": NSNull(), "workspace": NSNull(),
+      "args": arguments, "stdin": "", "windowId": window ?? NSNull(), "workspace": NSNull(),
     ]
     guard let data = try? JSONSerialization.data(withJSONObject: request) else { return false }
     return send(number: UInt32(data.count)) && (try? connection.write(contentsOf: data)) != nil

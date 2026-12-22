@@ -1,7 +1,9 @@
 // An Omarchy-style scratchpad for AeroSpace. README.md explains it.
 //
 //   aerospace-scratchpad               for launchd: keeps `run` running
-//   aerospace-scratchpad run <split>   for AeroSpace: the scratchpad itself
+//   aerospace-scratchpad run <split> [<app>=<ws>...]
+//                                      for AeroSpace: the scratchpad itself, and
+//                                      the workspaces where apps start
 //   aerospace-scratchpad app <name>    open or select an app
 //   aerospace-scratchpad <key> [<to>]  the other keys, see `Event.init`
 import AppKit
@@ -14,7 +16,9 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 
 switch arguments.first {
 case nil: keepRunning()
-case "run" where arguments.count == 2: run(split: arguments[1])
+case "run" where arguments.count >= 2:
+  let homes = arguments.dropFirst(2).map { $0.components(separatedBy: "=") }
+  run(split: arguments[1], homes: Dictionary(homes.map { ($0[0], $0.last!) }) { $1 })
 case "app" where arguments.count == 2 && !isRunning():
   // The app keys work without the scratchpad too.
   try Process.run(URL(fileURLWithPath: "/usr/bin/open"), arguments: ["-a", arguments[1]])
@@ -30,7 +34,7 @@ func send(_ arguments: [String]) {
     keyPressed, object: arguments.joined(separator: "\n"), deliverImmediately: true)
 }
 
-func run(split: String) -> Never {
+func run(split: String, homes: [String: String]) -> Never {
   exitWithLauncher()
   guard let commands = try? AeroSpace(), let events = try? AeroSpace() else { exit(1) }
   let app = NSApplication.shared
@@ -41,7 +45,7 @@ func run(split: String) -> Never {
   // each other until AeroSpace gives up after a second. So the observers below do
   // not get this as their queue, because then the sender waits.
   let queue = DispatchQueue(label: "scratchpad", qos: .userInteractive)
-  let program = queue.sync { Program(commands, split: split) }
+  let program = queue.sync { Program(commands, split: split, homes: homes) }
 
   NSWorkspace.shared.notificationCenter.addObserver(
     forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil
@@ -65,9 +69,9 @@ func run(split: String) -> Never {
   let changes = DispatchSource.makeUserDataAddSource(queue: queue)
   changes.setEventHandler { program.handle(.changed) }
   changes.resume()
-  events.subscribe(to: ["focus-changed", "focused-workspace-changed", "mode-changed"]) { _ in
-    changes.add(data: 1)
-  }
+  events.subscribe(
+    to: ["focus-changed", "focused-workspace-changed", "mode-changed", "window-detected"]
+  ) { _ in changes.add(data: 1) }
   app.run()
   exit(0)
 }

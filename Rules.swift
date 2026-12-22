@@ -1,4 +1,4 @@
-import CoreGraphics
+import Foundation
 
 // Every rule about the scratchpad's windows, as a state machine. It only decides:
 // given an event and what is on screen, it returns what to do. Nothing here talks to
@@ -22,6 +22,11 @@ struct Desktop {
     var window: Window
     var workspace: String
     var layout: String
+    var bundle = "" // the app's identifier
+
+    var isFloating: Bool { layout == "floating" }
+    /// Minimized, in a hidden app or in macOS's own full screen.
+    var isHidden: Bool { layout.hasPrefix("macos") }
   }
 
   var mode = Mode.main
@@ -30,13 +35,14 @@ struct Desktop {
   var windows: [Placed] = []
   var activeApp: Int32?
   var area = CGRect.zero // without the menu bar, from the top left
+  var time: TimeInterval = 0
 
   func windows(on workspace: String) -> [Window] {
     windows.filter { $0.workspace == workspace }.map(\.window)
   }
 
-  func layout(of window: Window, on workspace: String) -> String? {
-    windows.first { $0.window == window && $0.workspace == workspace }?.layout
+  func isFloating(_ window: Window, on workspace: String) -> Bool {
+    windows.contains { $0.window == window && $0.workspace == workspace && $0.isFloating }
   }
 }
 
@@ -44,21 +50,22 @@ enum Event {
   case changed // a window, workspace or mode, in any way
   case activated(app: Int32) // before AeroSpace has reacted to it
   case caught(id: Int) // the answer to `Action.catchSelected`
-  case appKey(app: Int32?) // nil if it is not running
+  case appKey(app: Int32?, bundle: String) // nil if it is not running
   case take(to: String?) // nil for the current workspace
   case back, next
   case focus(Direction), swap(Direction)
   case fill, grow, shrink, resetSize, turn
 }
 
+/// There is no plain "move": a window that is moved without being split ends up as
+/// another column, so tiling always does both.
 enum Action: Equatable {
   // For AeroSpace
-  case float(Int)
-  case move(Int, to: String)
+  case float(Int, on: String)
+  case tile(Int, on: String, follow: Bool)
   case select(Int)
   case show(workspace: String)
   case mode(Mode)
-  case tileSelected(on: String?)
   case catchSelected(to: String)
   // For macOS
   case place([Placement], above: [Window])
@@ -88,8 +95,14 @@ struct Scratchpad {
   private var order: [Window] = []
   private var lastSelected: Window?
 
+  private var starts: AppStarts
+
+  // Windows you selected outside the scratchpad, the last one first.
+  private var used: [Window] = []
+
   /// The last run may have ended with the scratchpad open.
-  init(_ now: Desktop, leftOpen: [Int]) {
+  init(_ now: Desktop, leftOpen: [Int], homes: [String: String] = [:]) {
+    starts = AppStarts(homes: homes, now)
     if now.workspace != scratchpadWorkspace { workspace = now.workspace }
     let left = now.windows(on: workspace).filter { leftOpen.contains($0.id) }
     if now.mode == .scratchpad, !left.isEmpty {
@@ -106,13 +119,13 @@ struct Scratchpad {
     // command stops that if it comes in between, so this does not look first.
     case (.activated(let app), .closed):
       let isWaiting = now.windows(on: scratchpadWorkspace).contains { $0.app == app }
-      return isWaiting ? [.catchSelected(to: workspace)] : []
+      return isWaiting && windowOutside(app, now) == nil ? [.catchSelected(to: workspace)] : []
     case (.caught(let id), .closed):
       guard let window = now.windows(on: scratchpadWorkspace).first(where: { $0.id == id })
       else { return [] }
       return open(selecting: window, now)
 
-    case (.appKey(let app), _): return appKey(app, now)
+    case (.appKey(let app, let bundle), _): return appKey(app, bundle, now)
     case (.back, _): return previousWorkspace.map { [.show(workspace: $0)] } ?? []
     case (.next, _): return next(now)
 
@@ -121,8 +134,8 @@ struct Scratchpad {
       state = .closed
       // The order matters: AeroSpace tiles a floating window beside the last one
       // used, but not while that is another floating window.
-      return putAway(windows.filter { $0 != selected }, now)
-        + [.tileSelected(on: target)] + switchMode(to: .main, now)
+      return putAway(windows.filter { $0 != selected }, now) + switchMode(to: .main, now)
+        + [.tile(selected.id, on: target ?? workspace, follow: true)]
 
     case (.focus(let direction), .open(let windows, _)):
       guard let selected = now.selected,
@@ -161,9 +174,62 @@ struct Scratchpad {
   // MARK: Something changed
 
   private mutating func changed(_ now: Desktop) -> [Action] {
+    if now.workspace != scratchpadWorkspace, state == .closed, let selected = now.selected {
+      used = [selected] + used.filter { $0 != selected && now.windows.map(\.window).contains($0) }
+    }
+
+    // A starting app's windows belong on its workspace, before any other rule. If that
+    // is this one, they are behind the scratchpad and do not join it.
+    let new = starts.arrivals(now)
+    if case .open(let windows, let behind) = state {
+      let here = new.filter { starts.homes[$0.bundle] == workspace }
+      state = .open(windows: windows, behind: behind.union(here.map(\.window)))
+    }
+    let arrivals = new.filter { starts.homes[$0.bundle] != $0.workspace }
+    // The app you are waiting for, if any. Others open in the background.
+    let opening = arrivals.last { $0.window == now.selected }
+      ?? arrivals.last { $0.window.app == now.activeApp }
+    // The other rules do not see the ones on their way elsewhere.
+    var rest = now
+    rest.windows.removeAll { placed in arrivals.contains { $0.window == placed.window } }
+    guard let opening else { return arrivals.map(sendHome) + react(rest) }
+
+    let own = arrivals.filter { $0.bundle == opening.bundle }
+    let others = arrivals.filter { $0.bundle != opening.bundle }.map(sendHome)
+    // Notice another workspace first, if you went to one at the same time.
+    let before = now.workspace == workspace ? [] : react(rest)
+
+    if starts.homes[opening.bundle] == scratchpadWorkspace {
+      var waiting = now
+      for i in waiting.windows.indices where own.contains(where: { $0.window == waiting.windows[i].window }) {
+        waiting.windows[i].workspace = scratchpadWorkspace
+      }
+      return others + before + open(selecting: opening.window, waiting)
+    }
+    // The selected one last, to follow it there.
+    return others + before + close(now)
+      + own.filter { $0.window != opening.window }.map(sendHome) + follow(opening)
+  }
+
+  private func sendHome(_ placed: Desktop.Placed) -> Action {
+    let home = starts.homes[placed.bundle]!
+    return home == scratchpadWorkspace || placed.isFloating
+      ? .float(placed.window.id, on: home) : .tile(placed.window.id, on: home, follow: false)
+  }
+
+  private func follow(_ placed: Desktop.Placed) -> [Action] {
+    let (id, home) = (placed.window.id, starts.homes[placed.bundle]!)
+    return placed.isFloating
+      ? [.float(id, on: home), .select(id)] : [.tile(id, on: home, follow: true)]
+  }
+
+  private mutating func react(_ now: Desktop) -> [Action] {
     // Its own workspace is never shown.
     if now.workspace == scratchpadWorkspace {
       let window = now.selected ?? now.windows(on: scratchpadWorkspace).first
+      if state == .closed, now.mode == .main, let window,
+        let outside = windowOutside(window.app, now)
+      { return [.select(outside.id)] }
       return window.map { open(selecting: $0, now) } ?? [.show(workspace: workspace)]
     }
 
@@ -188,6 +254,15 @@ struct Scratchpad {
     return actions
   }
 
+  /// An app goes to its window on a workspace, if it has one, and not to the scratchpad.
+  /// macOS often picks the other one, also when you are at the right one already.
+  private func windowOutside(_ app: Int32, _ now: Desktop) -> Window? {
+    let outside = now.windows
+      .filter { $0.window.app == app && $0.workspace != scratchpadWorkspace && !$0.isHidden }
+      .map(\.window)
+    return used.first(where: outside.contains) ?? outside.first
+  }
+
   private mutating func closedChanged(_ now: Desktop) -> [Action] {
     guard now.mode == .scratchpad else { return [] }
     let waiting = now.windows(on: scratchpadWorkspace)
@@ -199,28 +274,25 @@ struct Scratchpad {
     _ now: Desktop, _ windows: [Window], _ behind: Set<Window>
   ) -> [Action] {
     guard now.mode == .scratchpad, let selected = now.selected else { return close(now) }
-    // Some may have been closed, sent back or moved.
-    let left = windows.filter { now.layout(of: $0, on: workspace) == "floating" }
-
-    if left.contains(selected) {
-      lastSelected = selected
-      let isFilled = layout.filled == nil || layout.filled == selected
-      if left == windows, isFilled { return [] }
-      if !isFilled { layout.filled = nil }
-      state = .open(windows: left, behind: behind)
-      return [place(now)]
+    // Some may have been closed, sent back or moved. New ones from its apps join it.
+    let apps = Set(windows.map(\.app))
+    let joining = now.windows.filter {
+      $0.workspace == workspace && !$0.isHidden && apps.contains($0.window.app)
+        && !behind.contains($0.window) && !windows.contains($0.window)
+    }
+    let current =
+      windows.filter { now.isFloating($0, on: workspace) } + joining.map(\.window)
+    guard current.contains(selected) else {
+      state = .open(windows: current, behind: behind)
+      return joining.map { .float($0.window.id, on: scratchpadWorkspace) } + close(now)
     }
 
-    // A new window from one of its apps joins it.
-    let isNew = !behind.contains(selected) && !windows.contains(selected)
-    let kind = now.layout(of: selected, on: workspace) ?? ""
-    if isNew, !kind.hasPrefix("macos"), windows.contains(where: { $0.app == selected.app }) {
-      lastSelected = selected
-      layout.filled = nil
-      state = .open(windows: left + [selected], behind: behind)
-      return (kind == "floating" ? [] : [.float(selected.id)]) + [place(now)]
-    }
-    return close(now)
+    lastSelected = selected
+    let isFilled = layout.filled == nil || layout.filled == selected
+    if current == windows, isFilled { return [] }
+    if !isFilled || !joining.isEmpty { layout.filled = nil }
+    state = .open(windows: current, behind: behind)
+    return joining.map { .float($0.window.id, on: workspace) } + [place(now)]
   }
 
   // MARK: Opening and closing
@@ -239,11 +311,8 @@ struct Scratchpad {
     lastSelected = selected
     layout.filled = nil
 
-    let bringOver = waiting.flatMap { window -> [Action] in
-      let isFloating = now.layout(of: window, on: scratchpadWorkspace) == "floating"
-      return (isFloating ? [] : [.float(window.id)]) + [.move(window.id, to: workspace)]
-    }
-    return bringOver + [.select(selected.id)] + switchMode(to: .scratchpad, now) + [place(now)]
+    return waiting.map { .float($0.id, on: workspace) } + [.select(selected.id)]
+      + switchMode(to: .scratchpad, now) + [place(now)]
   }
 
   private mutating func close(_ now: Desktop) -> [Action] {
@@ -256,8 +325,8 @@ struct Scratchpad {
   private mutating func putAway(_ windows: [Window], _ now: Desktop) -> [Action] {
     order = windows
     layout.filled = nil
-    return windows.filter { now.layout(of: $0, on: workspace) == "floating" }
-      .map { .move($0.id, to: scratchpadWorkspace) }
+    return windows.filter { now.isFloating($0, on: workspace) }
+      .map { .float($0.id, on: scratchpadWorkspace) }
   }
 
   /// Leaves it alone if Super + S already did, so that a quick second press counts.
@@ -267,8 +336,12 @@ struct Scratchpad {
 
   // MARK: Keys
 
-  private mutating func appKey(_ app: Int32?, _ now: Desktop) -> [Action] {
-    guard let app else { return close(now) + [.openApp] }
+  private mutating func appKey(_ app: Int32?, _ bundle: String, _ now: Desktop) -> [Action] {
+    guard let app, now.windows.contains(where: { $0.window.app == app }) else {
+      // Go where it starts first, so that its window never shows anywhere else.
+      let home = starts.homes[bundle].flatMap { $0 == scratchpadWorkspace || $0 == workspace ? nil : $0 }
+      return close(now) + (home.map { [.show(workspace: $0)] } ?? []) + [.openApp]
+    }
     if case .open(let windows, _) = state {
       let own = windows.filter { $0.app == app }
       if let window = own.first(where: { $0 == lastSelected }) ?? own.first {
@@ -278,10 +351,7 @@ struct Scratchpad {
     // Before the app becomes active, so that AeroSpace never shows the scratchpad's
     // workspace. An app that also has a window elsewhere goes to that.
     let waiting = now.windows(on: scratchpadWorkspace).filter { $0.app == app }
-    let isElsewhere = now.windows.contains {
-      $0.window.app == app && $0.workspace != scratchpadWorkspace
-    }
-    if !isElsewhere, let window = waiting.first(where: { $0 == lastSelected }) ?? waiting.first {
+    if windowOutside(app, now) == nil, let window = waiting.first(where: { $0 == lastSelected }) ?? waiting.first {
       return open(selecting: window, now)
     }
     return close(now) + [.openApp]
@@ -306,66 +376,5 @@ struct Scratchpad {
     return .place(
       placements.filter { $0.window != lastSelected } + selected,
       above: behind.sorted { $0.id < $1.id })
-  }
-}
-
-/// How the open scratchpad's windows are arranged.
-struct Layout {
-  var size: CGFloat = 0.84 // of the screen
-  var isStacked = false
-  var filled: Window? // covers the whole screen
-
-  func placements(of windows: [Window], in area: CGRect) -> [Placement] {
-    let inset = (1 - size) / 2
-    let frames = tiles(
-      windows.count, in: area.insetBy(dx: area.width * inset, dy: area.height * inset),
-      sideBySide: !isStacked)
-    return zip(windows, frames).map {
-      Placement(window: $0, frame: $0 == filled ? area : $1.integral)
-    }
-  }
-
-  /// The nearest window on that side.
-  func neighbor(
-    of window: Window, _ direction: Direction, among windows: [Window], in area: CGRect
-  ) -> Window? {
-    var layout = self
-    layout.filled = nil
-    let all = layout.placements(of: windows, in: area)
-    guard let from = all.first(where: { $0.window == window })?.frame else { return nil }
-    func distance(_ to: CGRect) -> CGFloat {
-      switch direction {
-      case .left: from.minX - to.maxX
-      case .right: to.minX - from.maxX
-      case .up: from.minY - to.maxY
-      case .down: to.minY - from.maxY
-      }
-    }
-    func overlap(_ to: CGRect) -> CGFloat {
-      switch direction {
-      case .left, .right: min(from.maxY, to.maxY) - max(from.minY, to.minY)
-      case .up, .down: min(from.maxX, to.maxX) - max(from.minX, to.minX)
-      }
-    }
-    return all.filter { distance($0.frame) >= 0 && overlap($0.frame) > 0 }
-      .min { distance($0.frame) < distance($1.frame) }?.window
-  }
-
-  /// Each window halves what is left, like the tiled workspaces.
-  private func tiles(_ count: Int, in area: CGRect, sideBySide: Bool) -> [CGRect] {
-    guard count > 1 else { return count == 1 ? [area] : [] }
-    let gap: CGFloat = 8
-    var first = area
-    var rest = area
-    if sideBySide {
-      first.size.width = (area.width - gap) / 2
-      rest.size.width = first.width
-      rest.origin.x = first.maxX + gap
-    } else {
-      first.size.height = (area.height - gap) / 2
-      rest.size.height = first.height
-      rest.origin.y = first.maxY + gap
-    }
-    return [first] + tiles(count - 1, in: rest, sideBySide: !sideBySide)
   }
 }
