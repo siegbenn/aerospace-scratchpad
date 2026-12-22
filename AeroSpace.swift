@@ -1,16 +1,26 @@
 import AppKit
 
 // AeroSpace's command line tool. The Nix build fills in the path.
-let aerospacePath = "@aerospace@"
+private let aerospacePath = "@aerospace@"
 
-/// Runs AeroSpace commands and returns the lines they printed. One call with
-/// several commands, separated by `;`, is much faster than several calls.
+/// Runs AeroSpace commands together, which is much faster than one by one, and
+/// returns the lines they printed.
+@discardableResult
+func aerospace(_ commands: [String]) -> [String] {
+  runAerospace(["eval", commands.joined(separator: "; ")])
+}
+
 @discardableResult
 func aerospace(_ commands: String...) -> [String] {
+  aerospace(commands)
+}
+
+@discardableResult
+func runAerospace(_ arguments: [String]) -> [String] {
   let process = Process()
   let output = Pipe()
   process.executableURL = URL(fileURLWithPath: aerospacePath)
-  process.arguments = ["eval", commands.joined(separator: "; ")]
+  process.arguments = arguments
   process.standardOutput = output
   process.standardError = FileHandle.nullDevice
   guard (try? process.run()) != nil else { return [] }
@@ -19,14 +29,9 @@ func aerospace(_ commands: String...) -> [String] {
   return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
 }
 
-struct Event: Decodable {
-  let windowId: Int?
-  let workspace: String?
-}
-
-/// Calls `handler` on the main thread for each focus or workspace change. Exits
-/// when AeroSpace does, and launchd starts the program again.
-func subscribe(_ handler: @escaping (Event) -> Void) {
+/// Calls `handler` on the queue when another window or workspace is
+/// selected. Exits when AeroSpace does, and launchd starts the program again.
+func onSelection(on queue: DispatchQueue, _ handler: @escaping () -> Void) {
   let process = Process()
   let output = Pipe()
   process.executableURL = URL(fileURLWithPath: aerospacePath)
@@ -35,25 +40,9 @@ func subscribe(_ handler: @escaping (Event) -> Void) {
   guard (try? process.run()) != nil else { exit(1) }
 
   Thread.detachNewThread {
-    while let line = readLine(from: output.fileHandleForReading) {
-      guard let event = try? JSONDecoder().decode(Event.self, from: line) else { continue }
-      DispatchQueue.main.async { handler(event) }
+    while !output.fileHandleForReading.availableData.isEmpty {
+      queue.async(execute: handler)
     }
     exit(1)
-  }
-}
-
-private var unread = Data()
-
-private func readLine(from file: FileHandle) -> Data? {
-  while true {
-    if let end = unread.firstIndex(of: UInt8(ascii: "\n")) {
-      let line = Data(unread[..<end])
-      unread = Data(unread[unread.index(after: end)...])
-      return line
-    }
-    let more = file.availableData
-    if more.isEmpty { return nil }
-    unread.append(more)
   }
 }

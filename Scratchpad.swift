@@ -1,197 +1,178 @@
 import AppKit
 
-// The scratchpad's windows wait on their own AeroSpace workspace. Showing it
-// floats them over the current workspace. AeroSpace is in its `scratchpad` mode
-// meanwhile, which its menu bar item shows as (S).
+// The scratchpad's windows wait on a workspace of their own, which is never shown
+// by itself. The scratchpad is either closed, or open over an ordinary workspace:
 //
-// `aerospace-scratchpad toggle` runs from the key binding, so it can resize
-// windows with the permission AeroSpace already has. The background process has
-// no permissions: it puts the windows away.
+//   closed -> open    Super + S, or one of its windows is selected in any way
+//                     (an app key, the Dock, Command + Tab)
+//   open -> closed    Super + S, a window behind it or another workspace is
+//                     selected, a window is taken out, or none are left
+//
+// While open, its windows float on the workspace below, and AeroSpace is in its
+// `scratchpad` mode, which its menu bar item shows as (S).
 
 let scratchpadWorkspace = "S"
-let taken = Notification.Name("aerospace-scratchpad.taken")
-private let shown = Notification.Name("aerospace-scratchpad.shown")
-private let hidden = Notification.Name("aerospace-scratchpad.hidden")
 
-private func windows(on workspace: String) -> [Int] {
-  aerospace("list-windows --workspace \(workspace) --format %{window-id}").compactMap { Int($0) }
+/// AeroSpace's number for a window, and macOS's. They differ in apps with tabs.
+private struct Window: Equatable {
+  let id: Int
+  let native: Int
 }
 
-// MARK: Key bindings
-
-func toggleScratchpad() {
-  let state = aerospace(
-    "list-workspaces --focused",
-    "list-windows --workspace \(scratchpadWorkspace) --format '%{window-id} %{window-id-native}'")
-  // AeroSpace's number for a window, and macOS's. They differ in apps with tabs.
-  let waiting = state.dropFirst().map { $0.split(separator: " ").compactMap { Int($0) } }
-    .filter { $0.count == 2 }
-  guard var workspace = state.first, let screen = NSScreen.main, !waiting.isEmpty else {
-    return post(hidden)
-  }
-  // On the scratchpad's own workspace, show it over the previous one instead.
-  if workspace == scratchpadWorkspace {
-    workspace = aerospace("workspace-back-and-forth", "list-workspaces --focused").last ?? ""
-    guard workspace != scratchpadWorkspace else { return }
-  }
-
-  let commands = waiting.flatMap {
-    [
-      "layout --window-id \($0[0]) floating",
-      "move-node-to-workspace --window-id \($0[0]) \(workspace)",
-    ]
-  }
-  let focus = "focus --window-id \(waiting[0][0])"
-  aerospace((commands + [focus, "mode scratchpad"]).joined(separator: "; "))
-
-  let area = screen.visibleFrame
-  let frames = tiles(waiting.count, in: area.insetBy(dx: area.width * 0.08, dy: area.height * 0.08))
-  // Last to first, so the focused one ends up in front.
-  for (window, frame) in zip(waiting, frames).reversed() { raise(window[1], to: flipped(frame)) }
-
-  let message = [workspace] + waiting.map { "\($0[0]) \($0[1])" }
-  post(shown, message.joined(separator: "\n"))
-}
-
-/// Tells the background process.
-func post(_ name: Notification.Name, _ message: String? = nil) {
-  DistributedNotificationCenter.default().postNotificationName(
-    name, object: message, deliverImmediately: true)
-}
-
-/// Splits the area like the tiled workspaces: each window halves what is left.
-func tiles(_ count: Int, in area: CGRect, sideBySide: Bool = true) -> [CGRect] {
-  guard count > 1 else { return [area] }
-  let gap: CGFloat = 8
-  var first = area
-  var rest = area
-  if sideBySide {
-    first.size.width = (area.width - gap) / 2
-    rest.size.width = first.width
-    rest.origin.x = first.maxX + gap
-  } else {
-    first.size.height = (area.height - gap) / 2
-    rest.size.height = first.height
-    first.origin.y = rest.maxY + gap
-  }
-  return [first] + tiles(count - 1, in: rest, sideBySide: !sideBySide)
-}
-
-// The usual way to match a window's number to its accessibility element.
-// AeroSpace relies on it too.
-@_silgen_name("_AXUIElementGetWindow")
-private func _AXUIElementGetWindow(_ element: AXUIElement, _ id: inout CGWindowID) -> AXError
-
-/// Converts between AppKit (from the bottom left) and window server (from the
-/// top left) coordinates.
-private func flipped(_ rect: CGRect) -> CGRect {
-  let height = NSScreen.screens.first?.frame.height ?? 0
-  return CGRect(x: rect.minX, y: height - rect.maxY, width: rect.width, height: rect.height)
-}
-
-/// The app that a window belongs to. Needs no permission.
-private func owner(of window: Int) -> pid_t? {
-  let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(window))
-  return (list as? [[String: Any]])?.first?[kCGWindowOwnerPID as String] as? pid_t
-}
-
-/// Brings a window to the front and sets its frame. Without permission this does
-/// nothing, and the window keeps its own size.
-private func raise(_ id: Int, to frame: CGRect) {
-  guard let pid = owner(of: id) else { return }
-  var value: CFTypeRef?
-  AXUIElementCopyAttributeValue(
-    AXUIElementCreateApplication(pid), kAXWindowsAttribute as CFString, &value)
-  let window = (value as? [AXUIElement])?.first {
-    var number: CGWindowID = 0
-    return _AXUIElementGetWindow($0, &number) == .success && number == CGWindowID(id)
-  }
-  guard let window else { return }
-  var origin = frame.origin
-  var size = frame.size
-  let position = AXValueCreate(.cgPoint, &origin)!
-  let dimensions = AXValueCreate(.cgSize, &size)!
-  // Size again at the end: macOS limits it while the window is near an edge.
-  AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, dimensions)
-  AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position)
-  AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, dimensions)
-  AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-}
-
-// MARK: Background process
-
-final class Scratchpad {
-  private var workspace = ""
-  private var ids: [Int] = []
-  private var others: Set<Int> = [] // windows that were already behind it
-  private var pids: Set<pid_t> = []
-  private var isOpen: Bool { !ids.isEmpty }
+/// What AeroSpace shows right now. Always asked for again, because events can
+/// arrive after things have changed.
+private struct Snapshot {
+  var workspace = ""
+  var selected: Window?
+  var waiting: [Window] = [] // on the scratchpad's workspace
 
   init() {
-    aerospace("mode main") // in case the last run ended with it open
-    let center = DistributedNotificationCenter.default()
-    center.addObserver(forName: shown, object: nil, queue: .main) { [weak self] in
-      if let message = $0.object as? String { self?.show(message.components(separatedBy: "\n")) }
+    let format = "%{window-id} %{window-id-native}"
+    let lines = aerospace(
+      "list-workspaces --focused --format 'on %{workspace}'",
+      "list-windows --focused --format 'selected \(format)'",
+      "list-windows --workspace \(scratchpadWorkspace) --format 'waiting \(format)'")
+    for line in lines {
+      let words = line.split(separator: " ").map(String.init)
+      if words.count == 2, words[0] == "on" { workspace = words[1] }
+      guard words.count == 3, let id = Int(words[1]), let native = Int(words[2]) else { continue }
+      if words[0] == "selected" { selected = Window(id: id, native: native) }
+      if words[0] == "waiting" { waiting.append(Window(id: id, native: native)) }
     }
-    center.addObserver(forName: taken, object: nil, queue: .main) { [weak self] in
-      if let message = $0.object as? String { self?.take(message.components(separatedBy: "\n")) }
+  }
+}
+
+final class Scratchpad {
+  private enum State {
+    case closed
+    case open(windows: [Window], behind: Set<Int>)
+  }
+
+  private var state = State.closed
+  // Ordinary workspaces only.
+  private var workspace = "1"
+  private var previousWorkspace: String?
+
+  init() {
+    let now = Snapshot().workspace
+    if !now.isEmpty, now != scratchpadWorkspace { workspace = now }
+    // The last run may have ended with the scratchpad open.
+    if aerospace("list-modes --current").first == "scratchpad" {
+      let left = UserDefaults.standard.array(forKey: "open") as? [Int] ?? []
+      aerospace(sendBack(left) + ["mode main"])
     }
-    center.addObserver(forName: hidden, object: nil, queue: .main) { [weak self] _ in
-      self?.hide()
+    update()
+  }
+
+  // MARK: Events
+
+  /// Something was selected.
+  func update() {
+    let now = Snapshot()
+    guard !now.workspace.isEmpty else { return }
+    if now.workspace == scratchpadWorkspace {
+      return now.waiting.isEmpty ? _ = aerospace("workspace \(workspace)") : open(now)
+    }
+    if now.workspace != workspace {
+      close()
+      previousWorkspace = workspace
+      workspace = now.workspace
+    } else if !belongs(now.selected) {
+      close()
+    }
+    if now.selected == nil { deselect() }
+  }
+
+  /// On an empty workspace, macOS keeps the last app active although its window is
+  /// hidden, and AeroSpace would not notice when that app is selected again. So
+  /// this program, which has no windows, becomes the active one.
+  private func deselect() {
+    DispatchQueue.main.async {
+      if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
     }
   }
 
-  private func show(_ message: [String]) {
-    workspace = message[0]
-    if !isOpen { pids = [] }
-    let added = message.dropFirst().map { $0.split(separator: " ").compactMap { Int($0) } }
-    // Showing again while open adds to what is there.
-    ids += added.map { $0[0] }.filter { !ids.contains($0) }
-    pids.formUnion(added.compactMap { owner(of: $0[1]) })
-    others = Set(windows(on: workspace)).subtracting(ids)
-  }
-
-  /// Like Omarchy, leaving the scratchpad or the workspace puts it away.
-  func focusChanged(to window: Int?, on workspace: String?) {
-    guard isOpen else { return }
-    if let workspace, workspace != self.workspace { return hide() }
-    guard let window, !ids.contains(window) else { return }
-    // A dialog or new window from one of the scratchpad's apps may stay.
-    let isNew = !others.contains(window)
-    if isNew, let pid = owner(of: window), pids.contains(pid) { return }
-    hide()
-  }
-
-  private func hide() {
-    guard isOpen else { return }
-    aerospace((putAway() + ["mode main"]).joined(separator: "; "))
-  }
-
-  /// Makes the selected window an ordinary tiled one, here or on a workspace. The
-  /// order matters: AeroSpace tiles a floating window beside the last one used, but
-  /// not while that is another floating window.
-  private func take(_ message: [String]) {
-    guard isOpen,
-      let window = aerospace("list-windows --focused --format %{window-id}").first.flatMap({ Int($0) })
-    else { return }
-    ids.removeAll { $0 == window }
-    var commands = putAway()
-    if message.count > 1 {
-      commands.append("move-node-to-workspace --focus-follows-window \(message[1])")
+  func toggle() {
+    update()
+    if case .open = state {
+      close()
+      return update()
     }
-    commands += ["layout tiling", message[0], "mode main"]
-    aerospace(commands.joined(separator: "; "))
+    let now = Snapshot()
+    if !now.waiting.isEmpty { open(now) }
   }
 
-  /// The commands that send the windows back. Ones that were tiled or moved to
-  /// another workspace in some other way stay there.
-  private func putAway() -> [String] {
-    let leaving = ids
-    ids = []
-    let floating = Set(
-      aerospace("list-windows --workspace \(workspace) --format '%{window-id} %{window-layout}'")
-        .filter { $0.hasSuffix(" floating") }.compactMap { Int($0.split(separator: " ")[0]) })
-    return leaving.filter(floating.contains).map {
+  /// Makes the selected window an ordinary tiled one, here or on a workspace.
+  func take(splitting split: String, to target: String?) {
+    guard case .open(let windows, _) = state, let window = Snapshot().selected else { return }
+    // The order matters: AeroSpace tiles a floating window beside the last one
+    // used, but not while that is another floating window.
+    var commands = sendBack(windows.map(\.id).filter { $0 != window.id })
+    if let target { commands.append("move-node-to-workspace --focus-follows-window \(target)") }
+    commands += ["layout tiling", split, "mode main"]
+    state = .closed
+    aerospace(commands)
+    update()
+  }
+
+  func goBack() {
+    if let previousWorkspace { aerospace("workspace \(previousWorkspace)") }
+  }
+
+  func goToNext() {
+    let used = aerospace("list-workspaces --monitor focused --empty no")
+      .filter { $0 != scratchpadWorkspace }
+    let next = used.first { $0.localizedStandardCompare(workspace) == .orderedDescending }
+    if let next = next ?? used.first { aerospace("workspace \(next)") }
+  }
+
+  // MARK: Changing state
+
+  /// Opens over the current workspace. If already open, adds the waiting windows.
+  private func open(_ now: Snapshot) {
+    var windows: [Window] = []
+    var behind = Set(
+      aerospace("list-windows --workspace \(workspace) --format %{window-id}").compactMap { Int($0) })
+    if case .open(let current, let currentBehind) = state {
+      windows = current.filter { behind.contains($0.id) }
+      behind = currentBehind
+    }
+    windows += now.waiting
+    let selected = windows.first { $0 == now.selected } ?? now.waiting[0]
+    windows = [selected] + windows.filter { $0 != selected }
+    state = .open(windows: windows, behind: behind)
+    UserDefaults.standard.set(windows.map(\.id), forKey: "open")
+
+    aerospace(
+      now.waiting.flatMap {
+        [
+          "layout --window-id \($0.id) floating",
+          "move-node-to-workspace --window-id \($0.id) \(workspace)",
+        ]
+      } + ["focus --window-id \(selected.id)", "mode scratchpad"])
+    requestArranging(windows.map(\.native))
+  }
+
+  private func close() {
+    guard case .open(let windows, _) = state else { return }
+    state = .closed
+    aerospace(sendBack(windows.map(\.id)) + ["mode main"])
+  }
+
+  /// Whether the scratchpad stays open with this window selected. A dialog or new
+  /// window from one of its apps may stay.
+  private func belongs(_ window: Window?) -> Bool {
+    guard case .open(let windows, let behind) = state else { return true }
+    guard let window else { return false }
+    if windows.contains(window) { return true }
+    guard !behind.contains(window.id), let app = owner(of: window.native) else { return false }
+    return windows.contains { owner(of: $0.native) == app }
+  }
+
+  /// Leaves windows that were tiled or moved elsewhere in some other way.
+  private func sendBack(_ windows: [Int]) -> [String] {
+    let lines = aerospace("list-windows --all --format '%{window-id} %{workspace} %{window-layout}'")
+    return windows.filter { lines.contains("\($0) \(workspace) floating") }.map {
       "move-node-to-workspace --window-id \($0) \(scratchpadWorkspace)"
     }
   }
