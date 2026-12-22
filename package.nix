@@ -3,7 +3,6 @@
   stdenv,
   swift,
   apple-sdk_27,
-  aerospace,
 }:
 stdenv.mkDerivation {
   pname = "aerospace-scratchpad";
@@ -14,9 +13,6 @@ stdenv.mkDerivation {
   };
   nativeBuildInputs = [ swift ];
   buildInputs = [ apple-sdk_27 ];
-  postPatch = ''
-    substituteInPlace AeroSpace.swift --replace-fail @aerospace@ ${lib.getExe aerospace}
-  '';
   buildPhase = ''
     runHook preBuild
     swiftc -O -swift-version 5 *.swift -o aerospace-scratchpad
