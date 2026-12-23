@@ -22,7 +22,6 @@ let
   # The same keys while the scratchpad is open, for its windows. AeroSpace's own
   # commands would act on the workspace behind it.
   openKeys = {
-    s = "mode main"; # closes it
     t = run "take"; # tiles the window on this workspace
     f = run "fill";
     j = run "turn";
@@ -89,7 +88,7 @@ in
       );
 
       mode.main.binding = {
-        "${cfg.modifier}-s" = "true"; # opens it: the program hears of the key
+        "${cfg.modifier}-s" = "true"; # opens and closes it: the program hears of the key
         "${cfg.modifier}-shift-s" = "move-node-to-workspace S";
         "${cfg.modifier}-backtick" = run "floating"; # the next floating window
         # Last workspace and next one in use, both skipping the scratchpad's

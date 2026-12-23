@@ -52,7 +52,7 @@ enum Event {
   case activated(app: Int32) // before AeroSpace has reacted to it
   case caught(id: Int) // the answer to `Action.catchSelected`
   case appKey(app: Int32?, bundle: String) // nil if it is not running
-  case toggle // Super + S. While it is open, that key goes back to the main mode instead
+  case toggle // Super + S
   case take(to: String?) // nil for the current workspace
   case back, next
   case floating // the next floating window
@@ -140,7 +140,7 @@ struct Scratchpad {
       let before = now.workspace == workspace ? [] : react(now)
       guard state == .closed, let window = nextWaiting(now) else { return before }
       return before + open(selecting: window, now)
-    case (.toggle, .open): return close(now) // a quick second press
+    case (.toggle, .open): return close(now)
 
     case (.appKey(let app, let bundle), _): return appKey(app, bundle, now)
     // Closes first, as this may be the workspace you are on.

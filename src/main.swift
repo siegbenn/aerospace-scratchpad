@@ -97,7 +97,7 @@ func run(key: String, split: String, homes: [String: String]) -> Never {
     // The key does nothing by itself. If it switched to the scratchpad's mode, the menu
     // bar would show that for a moment even when there is nothing to open. Starting
     // this program again, like the other keys do, would take longer.
-    if event["mode"] as? String == "main", event["binding"] as? String == key {
+    if event["binding"] as? String == key {
       queue.async { program.handle(.toggle) }
     } else {
       refresh() // any key can change what covers what

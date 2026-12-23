@@ -58,10 +58,11 @@ test("Super + S with nothing waiting never changes the mode, which the menu bar 
   var pad = $0.pad
   expect(pad.handle(.toggle, $0.now).isEmpty, "nothing at all")
 }
-test("a quick second Super + S closes it") {
-  $0.key(.toggle)
-  $0.key(.toggle)
-  expect($0.open.isEmpty && $0.now.mode == .main, "closed")
+test("each Super + S counts, however fast") {
+  for i in 1...6 {
+    $0.key(.toggle)
+    expect($0.open.isEmpty == i.isMultiple(of: 2), "press \(i)")
+  }
 }
 test("Super + S right after going to another workspace opens it there") {
   var pad = $0.pad

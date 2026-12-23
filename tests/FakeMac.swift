@@ -417,7 +417,7 @@ struct FakeMac {
   }
   /// Super + S.
   mutating func press(_ mode: Mode) {
-    if mode == .scratchpad { key(.toggle) } else { you(["mode main"]) }
+    if now.mode != mode { key(.toggle) }
   }
   mutating func enter(_ mode: Mode) { you(["mode \(mode.rawValue)"]) }
   mutating func send(_ id: Int) {
