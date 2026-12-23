@@ -151,11 +151,16 @@ AeroSpace remembers where they were and puts them back, one app at a time. For t
 | `src/Launcher.swift` | Keeps it running, and reports problems |
 | `tests/main.swift` | Each rule, then 24,000 random steps |
 | `tests/FakeMac.swift` | Runs the commands on trees of windows like AeroSpace's, and checks what must always be true |
+| `tests/on-screen/` | The same on real windows, see below |
 | `commands.nix` | AeroSpace commands that the keys, the program and the tests share |
 | `module.nix` | Keys, window rules and starting it, for Home Manager |
 
 `nix flake check` builds it and runs the tests. To change a rule, change the table, the
 test and the code together.
+
+`nix run .#on-screen` tries the running scratchpad with real windows of TextEdit and
+Dictionary. It takes over the screen for about two minutes, so it is not part of the
+check. It needs AeroSpace on the path, and says what to close first.
 
 ## Limits
 

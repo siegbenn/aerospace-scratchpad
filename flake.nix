@@ -10,7 +10,10 @@
       pkgs = nixpkgs.legacyPackages.${system};
     in
     {
-      packages.${system}.default = pkgs.callPackage ./package.nix { };
+      packages.${system} = {
+        default = pkgs.callPackage ./package.nix { };
+        on-screen = pkgs.callPackage ./tests/on-screen/package.nix { };
+      };
 
       # For Home Manager, next to `programs.aerospace`.
       homeModules.default = ./module.nix;
@@ -18,7 +21,7 @@
       # AeroSpace commands, for keys of your own.
       lib = import ./commands.nix;
 
-      checks.${system}.default = self.packages.${system}.default;
+      checks.${system} = self.packages.${system};
       formatter.${system} = pkgs.nixfmt-tree;
     };
 }

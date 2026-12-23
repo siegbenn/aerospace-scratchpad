@@ -14,7 +14,8 @@ stdenv.mkDerivation {
     root = ./.;
     fileset = lib.fileset.unions [
       ./src
-      ./tests
+      ./tests/main.swift
+      ./tests/FakeMac.swift
     ];
   };
   nativeBuildInputs = [ swift ];
