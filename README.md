@@ -3,32 +3,115 @@
 An Omarchy-style scratchpad for [AeroSpace](https://github.com/nikitabobko/AeroSpace):
 windows you keep at hand, which open over whatever you are doing and go away again.
 
-It also splits new and moved windows in alternating directions, and lets apps start on
-a workspace of their own.
+It also:
+
+- splits new and moved windows in alternating directions, instead of adding columns
+- lets apps start on a workspace of their own, or in the scratchpad
+- shows the icons of apps with a window you cannot see in the menu bar
+- brings floating windows back to the front with a key
+
+It is not part of AeroSpace or [Omarchy](https://omarchy.org).
 
 ## Set up
 
-You need an Apple silicon Mac, Home Manager with `programs.aerospace`, and AeroSpace
-0.22.2 or newer. Add this repo as a flake input, import its `homeModules.default`, and
-set:
+You need:
+
+- an Apple silicon Mac
+- [Home Manager](https://github.com/nix-community/home-manager), as a flake
+- AeroSpace 0.22.2 or newer. nixpkgs 26.11 has an older one, see below
+
+Add the input to your `flake.nix`. It needs nixpkgs 26.11 or newer:
 
 ```nix
-programs.aerospace-scratchpad = {
-  enable = true;
-  modifier = "ctrl-alt-cmd"; # Super, in the tables below
-  appWorkspaces = {
-    "com.brave.Browser" = "2";
-    "com.spotify.client" = "S"; # starts in the scratchpad
-  };
-};
+inputs.aerospace-scratchpad.url = "github:siegbenn/aerospace-scratchpad";
+inputs.aerospace-scratchpad.inputs.nixpkgs.follows = "nixpkgs";
 ```
 
-This adds the keys Super + S, Super + backtick, Super + Tab and Super + Shift + 1 to 9 to yours. For an
-app key that also finds windows in the scratchpad, bind
-`exec-and-forget <path to aerospace-scratchpad> app 'Spotify'`. Allow AeroSpace in System
-Settings > Privacy & Security > Accessibility. The scratchpad uses the same permission.
+Then use it in your Home Manager configuration. `inputs` has to be in its
+`extraSpecialArgs`:
 
-While it is open, it is a mode called `scratchpad`, with all your keys of `main`.
+```nix
+{ config, inputs, lib, ... }:
+let
+  super = "ctrl-alt-cmd"; # what you hold for the keys
+  scratchpad = lib.getExe config.programs.aerospace-scratchpad.package;
+in
+{
+  imports = [ inputs.aerospace-scratchpad.homeModules.default ];
+
+  programs.aerospace-scratchpad = {
+    enable = true;
+    modifier = super;
+    # Optional: where apps start. `aerospace list-apps` shows their identifiers.
+    appWorkspaces = {
+      "com.apple.Safari" = "2";
+      "com.apple.Music" = "S"; # the scratchpad
+    };
+  };
+
+  programs.aerospace = {
+    enable = true;
+    launchd.enable = true;
+    settings = {
+      config-version = 2;
+      # Your own keys, such as these
+      mode.main.binding = {
+        "${super}-1" = "workspace 1";
+        "${super}-2" = "workspace 2";
+        "${super}-left" = "focus left";
+        "${super}-right" = "focus right";
+        "${super}-t" = "layout floating tiling";
+        # An app key that also finds windows in the scratchpad
+        "${super}-m" = "exec-and-forget ${scratchpad} app 'Music'";
+      };
+    };
+  };
+}
+```
+
+Last, allow AeroSpace in System Settings > Privacy & Security > Accessibility. The
+scratchpad uses the same permission.
+
+<details>
+<summary>AeroSpace 0.22.2 with nixpkgs 26.11</summary>
+
+This uses the official release. It needs `pkgs` among the arguments at the top:
+
+```nix
+programs.aerospace.package = pkgs.aerospace.overrideAttrs (_: {
+  version = "0.22.2-Beta";
+  src = pkgs.fetchzip {
+    url = "https://github.com/nikitabobko/AeroSpace/releases/download/v0.22.2-Beta/AeroSpace-v0.22.2-Beta.zip";
+    hash = "sha256-PbgebZC5nGBblF8GXYKSwKXoHVmeGRRuc/ts4+gpLcE=";
+  };
+  dontFixup = true; # keeps the signature macOS ties the permission to
+});
+```
+
+</details>
+
+## Keys
+
+Super is the `modifier` you set. These keys are added to yours:
+
+| Keys | Do |
+|---|---|
+| Super + S | Open or close the scratchpad |
+| Super + Shift + S | Send the window there, or back |
+| Super + Shift + 1 to 9 | Go to a workspace and take the window along |
+| Super + Tab | Last workspace. With Shift, the next one in use |
+| Super + backtick | Bring floating windows to the front, and select the next one |
+
+While the scratchpad is open, these act on its windows. Otherwise they do what you set:
+
+| Keys | Do |
+|---|---|
+| Super + arrows | Select a window. With Shift, swap it |
+| Super + F | Fill the screen, or go back |
+| Super + J | Turn the windows: side by side or stacked |
+| Super + minus, equal, 0 | Shrink, grow, normal size |
+| Super + T | Take the window out, and tile it here |
+| Super + 1 to 9 | Close the scratchpad and go to a workspace |
 
 ## Rules
 
@@ -159,12 +242,12 @@ AeroSpace remembers where they were and puts them back, one app at a time. For t
 test and the code together.
 
 `nix run .#on-screen` tries the running scratchpad with real windows of TextEdit and
-Dictionary. It takes over the screen for about two minutes, so it is not part of the
-check. It needs AeroSpace on the path, and says what to close first.
+Dictionary. It takes over the screen for about a minute and a half, so it is not
+part of the check. It needs AeroSpace on the path, and says what to close first.
 
 ## Limits
 
-- Tested with AeroSpace 0.22.2 on one display. Several displays are untested.
+- Tested with AeroSpace 0.22.2 and macOS 27.3 on one display. Several displays are untested.
 - If the window used last on a workspace floats, AeroSpace adds a tiled one as another
   row or column instead of splitting.
 - AeroSpace 0.22.2 can crash when it deletes an empty workspace. So that it does not,

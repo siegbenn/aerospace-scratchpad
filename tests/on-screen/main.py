@@ -1,4 +1,4 @@
-"""Tries the scratchpad on real windows, in about two minutes. Hands off meanwhile.
+"""Tries the scratchpad on real windows, in a minute and a half. Hands off meanwhile.
 
 The other tests use a model of AeroSpace. This one uses the running scratchpad, with
 windows of TextEdit and Dictionary on workspaces 5 and 6. Yours in the scratchpad wait

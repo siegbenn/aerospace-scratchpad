@@ -11,5 +11,5 @@ A scratchpad for AeroSpace, written in Swift and built with Nix. Keep it small.
 
 Before saying a change is done, run `nix fmt` and `nix flake check`, which runs the
 tests. They use a model of AeroSpace, so also try the change on real windows: run
-the new version, with `just try` in `mac-config`, and then `nix run .#on-screen`. Both
-take over the user's screen, so ask first.
+the new version from the user's own configuration, with `just try` if it has that, and
+then `nix run .#on-screen`. Both take over the user's screen, so ask first.
