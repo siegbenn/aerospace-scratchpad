@@ -448,6 +448,32 @@ test("a moved window splits the last one used") {
   expect($0.tree("2") == "h[11 v[12 h[13 v[51 52]]]]", $0.tree("2"))
 }
 
+// MARK: Locking the screen
+
+test("a wake leaves windows where you moved them") {
+  $0.new(5, app: 5)
+  $0.go("3")
+  $0.new(6, app: 6)
+  $0.press(.main)
+  $0.click(5)
+  $0.moveTo("3")
+  $0.lock([5, 6, 1, 2, 3])
+  expect($0.isAt(5, "3", tiled: true), "not back to where its app starts")
+}
+test("a wake leaves the scratchpad open") {
+  $0.press(.scratchpad)
+  $0.lock([1, 3, 2])
+  expect($0.open == [2, 3], "with the same windows")
+  $0.press(.main)
+  expect($0.isAt(2, "S") && $0.isAt(3, "S"), "and it still closes")
+}
+test("its keys work again if a window never comes back") {
+  $0.press(.scratchpad)
+  $0.appQuitsWhileLocked(2)
+  $0.press(.main)
+  expect($0.open.isEmpty && $0.isAt(3, "S"), "Super + S closes it")
+}
+
 // MARK: Anything, in any order
 
 /// The same steps every time, so that a build never fails by chance. Pass another
@@ -476,7 +502,7 @@ for round in 1...400 {
     let app = Int32.random(in: 1...6, using: &random)
     let workspace = ["1", "2", "3", scratchpadWorkspace].randomElement(using: &random)!
     let direction = [Direction.left, .right, .up, .down].randomElement(using: &random)!
-    let choice = Int.random(in: 0...20, using: &random)
+    let choice = Int.random(in: 0...21, using: &random)
     mac.story.append("\(choice)(\(id), app \(app), \(workspace), \(direction))")
     mac.now.time += [0, 0.05, 1, 4].randomElement(using: &random)!
     if ids.count < 8, choice.isMultiple(of: 4) {
@@ -514,7 +540,11 @@ for round in 1...400 {
     case 18: mac.key([.back, .next].randomElement(using: &random)!)
     case 19:
       if mac.now.mode == .main, workspace != scratchpadWorkspace { mac.moveTo(workspace) }
-    default: mac.restart()
+    case 20: mac.restart()
+    default:
+      // Not while one is about to appear, as that one is not from before. And a lone
+      // window that goes away may as well have been closed.
+      if mac.late == nil, ids.count > 1 { mac.lock([1, 2, 3, 4, 5, 6].shuffled(using: &random)) }
     }
     mac.check()
     steps += 1

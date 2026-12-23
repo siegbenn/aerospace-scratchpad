@@ -31,30 +31,24 @@ final class AeroSpace {
   /// they printed. Those that do not name a window act on this one, or else on the
   /// selected one.
   @discardableResult
-  func run(_ commands: [String], window: Int? = nil) -> [String] {
-    let text = commands.joined(separator: "; ")
-    guard request(["eval", text], window: window), let answer = readMessage() else {
+  func run(_ request: Request) -> [String] {
+    let text = request.commands.joined(separator: "; ")
+    let arguments = request.isPlain ? text.components(separatedBy: " ") : ["eval", text]
+    guard send(arguments, window: request.window), let answer = readMessage() else {
       exit(1) // AeroSpace quit
     }
     // 1 also means that a condition or a check did not hold.
     if let code = answer["exitCode"] as? Int, code > 1 {
       log("AeroSpace refused: \(text)\n\(answer["stderr"] as? String ?? "")")
     }
-    return (answer["stdout"] as? String ?? "").split(separator: "\n").map(String.init)
+    return lines(of: answer)
   }
 
-  @discardableResult
-  func run(_ commands: String...) -> [String] { run(commands) }
-
   /// What AeroSpace shows right now. Always asked for again, because events can
-  /// arrive after things have changed.
+  /// arrive after things have changed. By a key, because `eval` is not harmless: see
+  /// `Request.isPlain`.
   func look() -> Desktop {
-    let lines = run(
-      "list-modes --current",
-      "list-workspaces --focused",
-      "list-windows --focused --format %{window-id}",
-      "list-windows --all --format "
-        + "'%{window-id} %{window-id-native} %{app-pid} %{workspace} %{window-layout} %{app-bundle-id}'")
+    let lines = press("l", in: "start")
     guard lines.count > 1 else {
       report("The scratchpad does not understand this version of AeroSpace.")
       exit(1)
@@ -82,14 +76,19 @@ final class AeroSpace {
     return now
   }
 
-  /// Runs a key's commands, which may start programs, unlike `run`.
-  func press(_ key: String, in mode: String) {
-    guard request(["trigger-binding", "--mode", mode, key]), readMessage() != nil else { exit(1) }
+  /// Runs a key's commands, which may start programs, unlike `run`, and returns the
+  /// lines they printed.
+  @discardableResult
+  func press(_ key: String, in mode: String) -> [String] {
+    guard send(["trigger-binding", "--mode", mode, key]), let answer = readMessage() else {
+      exit(1)
+    }
+    return lines(of: answer)
   }
 
   /// Calls `handler` with each event from now on.
   func subscribe(to events: [String], _ handler: @escaping ([String: Any]) -> Void) {
-    guard request(["subscribe"] + events) else { exit(1) }
+    guard send(["subscribe"] + events) else { exit(1) }
     Thread.detachNewThread {
       while let event = self.readMessage() { handler(event) }
       exit(1)
@@ -98,7 +97,11 @@ final class AeroSpace {
 
   // MARK: Messages: a length, then JSON
 
-  private func request(_ arguments: [String], window: Int? = nil) -> Bool {
+  private func lines(of answer: [String: Any]) -> [String] {
+    (answer["stdout"] as? String ?? "").split(separator: "\n").map(String.init)
+  }
+
+  private func send(_ arguments: [String], window: Int? = nil) -> Bool {
     let request: [String: Any] = [
       "args": arguments, "stdin": "", "windowId": window ?? NSNull(), "workspace": NSNull(),
     ]

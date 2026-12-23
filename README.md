@@ -105,6 +105,17 @@ Each window follows one rule, the first that fits:
 Every window that gets tiled also splits the one used last. The rules have no way to
 move a window without that, because AeroSpace would add it as another column.
 
+## A locked screen
+
+When the screen locks, macOS hides every window, which looks as if you closed them all.
+AeroSpace remembers where they were and puts them back, one app at a time. For that:
+
+- Windows that go away from more than one app at once, or all of them, count as hidden,
+  not closed. Their apps are not starting when they come back.
+- An open scratchpad waits for its windows, or until you do something else.
+- Nothing may make AeroSpace forget where they were. `eval` does, so looking and
+  single commands go without it.
+
 ## Code
 
 | File | Does |
@@ -130,6 +141,8 @@ test and the code together.
 - Tested with AeroSpace 0.22.2 on one display. Several displays are untested.
 - If the window used last on a workspace floats, AeroSpace adds a tiled one as another
   row or column instead of splitting.
+- AeroSpace 0.22.2 can crash when it deletes an empty workspace. So that it does not,
+  the module makes 1 to 9 and `S` persistent.
 - When AeroSpace itself restarts, it puts all windows on the visible workspace.
 - AeroSpace's socket is not a stable interface. If a new version changes it, a
   notification says so.

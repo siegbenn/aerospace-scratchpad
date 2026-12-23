@@ -165,10 +165,52 @@ final class FakeAeroSpace {
     use(id)
   }
 
+  // MARK: Locking the screen
+
+  /// Where everything was when the windows went away.
+  private var saved: (windows: [Window], floating: [Int: String], used: [Int], trees: [String: Node], selected: Window?)?
+
+  /// macOS hides all windows, which looks as if they were closed.
+  func lock() {
+    saved = (windows, floating, used, roots.mapValues(copy), selected)
+    (windows, floating, used, tiled, roots, selected) = ([], [:], [], [:], [:], nil)
+  }
+
+  /// They come back one app at a time, each to where it was. But any command that
+  /// can move a window makes AeroSpace forget that, and then they are new to it.
+  func comeBack(_ app: Int32) {
+    guard let old = saved else {
+      fail("a command made AeroSpace forget where the windows were")
+    }
+    windows += old.windows.filter { $0.app == app }
+    let here = Set(windows.map(\.id))
+    floating = old.floating.filter { here.contains($0.key) }
+    used = old.used.filter(here.contains)
+    roots = old.trees.mapValues(copy)
+    tiled = [:]
+    for root in roots.values {
+      for leaf in root.leaves {
+        if here.contains(leaf.window!.id) { tiled[leaf.window!.id] = leaf } else { leaf.remove() }
+      }
+      root.normalize()
+    }
+    // macOS selects the one you were in as soon as it is there.
+    selected = old.selected.flatMap { here.contains($0.id) ? $0 : nil }
+    reselect()
+  }
+
+  private func copy(_ node: Node) -> Node {
+    let new = Node(node.window, isColumn: node.isColumn)
+    for child in node.children { new.insert(copy(child)) }
+    return new
+  }
+
   // MARK: Commands
 
   /// Returns what they print.
   func run(_ commands: [String], window: Int? = nil) -> [String] {
+    let selects = ["focus", "workspace", "mode"].contains { commands[0].hasPrefix($0 + " ") }
+    if !Request(commands: commands).isPlain || !selects { saved = nil }
     var output: [String] = []
     for line in commands {
       var words = line.replacingOccurrences(of: "(", with: " ( ")
@@ -397,6 +439,34 @@ struct FakeMac {
     look()
     if early { run(pad.handle(.activated(app: app), before), before) }
     settle()
+  }
+  /// Locks the screen for an hour. The apps come back in this order.
+  mutating func lock(_ apps: [Int32]) {
+    let before = now
+    let trees = ["1", "2", "3", "S"].map(tree)
+    let wasOpen = pad.state
+    aerospace.lock()
+    settle()
+    now.time += 3600
+    for app in apps {
+      aerospace.comeBack(app)
+      settle()
+    }
+    must(["1", "2", "3", "S"].map(tree) == trees, "a wake leaves the tiles as they were")
+    must(
+      Set(now.windows.map { "\($0.window.id) \($0.workspace)" })
+        == Set(before.windows.map { "\($0.window.id) \($0.workspace)" }),
+      "a wake leaves every window on its workspace")
+    must(pad.state == wasOpen && now.mode == before.mode, "a wake leaves the scratchpad as it was")
+  }
+  mutating func appQuitsWhileLocked(_ app: Int32) {
+    let others = Set(now.windows.map(\.window.app)).subtracting([app])
+    aerospace.lock()
+    settle()
+    for other in others.sorted() {
+      aerospace.comeBack(other)
+      settle()
+    }
   }
   mutating func restart() {
     settle()

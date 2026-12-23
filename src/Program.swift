@@ -26,7 +26,7 @@ final class Program {
 
     var answer: [String] = []
     for request in requests(for: actions, split: split) {
-      answer = aerospace.run(request.commands, window: request.window)
+      answer = aerospace.run(request)
     }
     for action in actions {
       switch action {

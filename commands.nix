@@ -20,4 +20,12 @@ rec {
   # Super + 1 to 9 while the scratchpad is open. Going to the workspace you are on
   # changes nothing, so this closes the scratchpad first.
   closeAndGo = workspace: "mode main && workspace ${workspace}";
+
+  # What is on screen, for the program. See `AeroSpace.look`.
+  look = builtins.concatStringsSep "; " [
+    "list-modes --current"
+    "list-workspaces --focused"
+    "list-windows --focused --format %{window-id}"
+    "list-windows --all --format '%{window-id} %{window-id-native} %{app-pid} %{workspace} %{window-layout} %{app-bundle-id}'"
+  ];
 }

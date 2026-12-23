@@ -6,6 +6,10 @@ struct Request: Equatable {
   var commands: [String] = []
   /// What commands act on that do not name a window. Otherwise the selected one.
   var window: Int?
+
+  /// A single command can go without `eval`. That makes AeroSpace forget where to put
+  /// the windows back after a locked screen, and selecting something does not.
+  var isPlain: Bool { commands.count == 1 && !commands[0].contains("&&") }
 }
 
 /// One request if possible. Splitting takes several commands for one window, which can

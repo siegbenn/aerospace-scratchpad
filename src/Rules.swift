@@ -100,9 +100,13 @@ struct Scratchpad {
   // Windows you selected outside the scratchpad, the last one first.
   private var used: [Window] = []
 
+  private var seen: Set<Window> // in the last look
+  private var hidden: Set<Window> = [] // by a locked screen
+
   /// The last run may have ended with the scratchpad open.
   init(_ now: Desktop, leftOpen: [Int], homes: [String: String] = [:]) {
     starts = AppStarts(homes: homes, now)
+    seen = Set(now.windows.map(\.window))
     if now.workspace != scratchpadWorkspace { workspace = now.workspace }
     let left = now.windows(on: workspace).filter { leftOpen.contains($0.id) }
     if now.mode == .scratchpad, !left.isEmpty {
@@ -175,13 +179,17 @@ struct Scratchpad {
   // MARK: Something changed
 
   private mutating func changed(_ now: Desktop) -> [Action] {
+    noticeHidden(now)
+    if isWaiting(now) { return [] }
+
     if now.workspace != scratchpadWorkspace, state == .closed, let selected = now.selected {
-      used = [selected] + used.filter { $0 != selected && now.windows.map(\.window).contains($0) }
+      let left = seen.union(hidden).subtracting([selected])
+      used = [selected] + used.filter(left.contains)
     }
 
     // A starting app's windows belong on its workspace, before any other rule. If that
     // is this one, they are behind the scratchpad and do not join it.
-    let new = starts.arrivals(now)
+    let new = starts.arrivals(now, hidden: hidden)
     if case .open(let windows, let behind) = state {
       let here = new.filter { starts.homes[$0.bundle] == workspace }
       state = .open(windows: windows, behind: behind.union(here.map(\.window)))
@@ -210,6 +218,25 @@ struct Scratchpad {
     // The selected one last, to follow it there.
     return others + before + close(now)
       + own.filter { $0.window != opening.window }.map(sendHome) + follow(opening)
+  }
+
+  /// A locked screen hides all windows, and AeroSpace puts them back one app at a time.
+  /// You close them one app at a time, so these are not closed.
+  private mutating func noticeHidden(_ now: Desktop) {
+    let here = Set(now.windows.map(\.window))
+    let gone = seen.subtracting(here)
+    let isLastOne = state != .closed && seen.count == 1 // more likely you closed it
+    if here.isEmpty && !isLastOne || Set(gone.map(\.app)).count > 1 { hidden.formUnion(gone) }
+    hidden.subtract(here)
+    seen = here
+  }
+
+  /// Whether to leave the scratchpad open until its windows are back. Not if you do
+  /// something else, as one may never come back.
+  private func isWaiting(_ now: Desktop) -> Bool {
+    guard case .open(let windows, _) = state else { return false }
+    return windows.contains(where: hidden.contains) && now.mode == .scratchpad
+      && now.workspace == workspace && !now.windows.contains(where: starts.isNew)
   }
 
   private func sendHome(_ placed: Desktop.Placed) -> Action {

@@ -65,6 +65,10 @@ in
       # without turning the groups around it.
       enable-normalization-opposite-orientation-for-nested-containers = false;
 
+      # AeroSpace deletes empty workspaces, and crashes if it was still arranging one:
+      # https://github.com/nikitabobko/AeroSpace/discussions/2409
+      persistent-workspaces = workspaces ++ [ "S" ];
+
       # After your own, as AeroSpace uses the first that fits.
       on-window-detected = lib.mkAfter (
         # Those that start in the scratchpad float, so that nothing makes room for them.
@@ -98,11 +102,14 @@ in
         lib.mapAttrs (_: lib.mkDefault) config.programs.aerospace.settings.mode.main.binding
         // lib.mapAttrs' (key: lib.nameValuePair "${cfg.modifier}-${key}") openKeys;
 
-      # Never switched to. The scratchpad's launcher runs this, because what AeroSpace
-      # starts gets the Accessibility permission that sizing windows needs.
-      mode.start.binding.a = run "run '${commands.split}' ${
-        toString (lib.mapAttrsToList (app: workspace: "${app}=${workspace}") cfg.appWorkspaces)
-      }";
+      # Never switched to: the program runs these. The first starts it, because what
+      # AeroSpace starts gets the Accessibility permission that sizing windows needs.
+      mode.start.binding = {
+        a = run "run '${commands.split}' ${
+          toString (lib.mapAttrsToList (app: workspace: "${app}=${workspace}") cfg.appWorkspaces)
+        }";
+        l = commands.look;
+      };
     };
 
     # Opens and closes the scratchpad as windows and workspaces are selected.

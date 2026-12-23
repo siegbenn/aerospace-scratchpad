@@ -24,14 +24,17 @@ struct AppStarts {
     known = Set(now.windows.map(\.window.id))
   }
 
-  /// The windows of starting apps that have appeared since the last look.
-  mutating func arrivals(_ now: Desktop) -> [Desktop.Placed] {
-    let new = now.windows.filter { !known.contains($0.window.id) }
+  func isNew(_ placed: Desktop.Placed) -> Bool { !known.contains(placed.window.id) }
+
+  /// The windows of starting apps that have appeared since the last look. `hidden` ones
+  /// are still open.
+  mutating func arrivals(_ now: Desktop, hidden: Set<Window>) -> [Desktop.Placed] {
+    let new = now.windows.filter(isNew)
     for app in Set(new.map(\.window.app)) {
       let isFirst = !now.windows.contains { $0.window.app == app && known.contains($0.window.id) }
       if isFirst { started[app] = now.time }
     }
-    known = Set(now.windows.map(\.window.id))
+    known = Set(now.windows.map(\.window.id)).union(hidden.map(\.id))
     started = started.filter { now.time - $0.value < Self.duration }
 
     return new.filter {
