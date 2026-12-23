@@ -94,6 +94,7 @@ extension Event {
   init?(_ words: [String]) {
     let direction = words.count > 1 ? Direction(rawValue: words[1]) : nil
     switch words.first {
+    case "toggle": self = .toggle
     case "take": self = .take(to: words.count > 1 ? words[1] : nil)
     case "back": self = .back
     case "next": self = .next

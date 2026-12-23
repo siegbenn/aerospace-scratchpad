@@ -1,9 +1,9 @@
 // An Omarchy-style scratchpad for AeroSpace. README.md explains it.
 //
 //   aerospace-scratchpad               for launchd: keeps `run` running
-//   aerospace-scratchpad run <split> [<app>=<ws>...]
-//                                      for AeroSpace: the scratchpad itself, and
-//                                      the workspaces where apps start
+//   aerospace-scratchpad run <key> <split> [<app>=<ws>...]
+//                                      for AeroSpace: the scratchpad itself, the key
+//                                      that opens it, and where apps start
 //   aerospace-scratchpad app <name>    open or select an app
 //   aerospace-scratchpad <key> [<to>]  the other keys, see `Event.init`
 import AppKit
@@ -16,9 +16,9 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 
 switch arguments.first {
 case nil: keepRunning()
-case "run" where arguments.count >= 2:
-  let homes = arguments.dropFirst(2).map { $0.components(separatedBy: "=") }
-  run(split: arguments[1], homes: Dictionary(homes.map { ($0[0], $0.last!) }) { $1 })
+case "run" where arguments.count >= 3:
+  let homes = arguments.dropFirst(3).map { $0.components(separatedBy: "=") }
+  run(key: arguments[1], split: arguments[2], homes: Dictionary(homes.map { ($0[0], $0.last!) }) { $1 })
 case "app" where arguments.count == 2 && !isRunning():
   // The app keys work without the scratchpad too.
   try Process.run(URL(fileURLWithPath: "/usr/bin/open"), arguments: ["-a", arguments[1]])
@@ -34,7 +34,7 @@ func send(_ arguments: [String]) {
     keyPressed, object: arguments.joined(separator: "\n"), deliverImmediately: true)
 }
 
-func run(split: String, homes: [String: String]) -> Never {
+func run(key: String, split: String, homes: [String: String]) -> Never {
   exitWithLauncher()
   guard let commands = try? AeroSpace(), let events = try? AeroSpace() else { exit(1) }
   let app = NSApplication.shared
@@ -93,8 +93,15 @@ func run(split: String, homes: [String: String]) -> Never {
       "binding-triggered",
     ]
   ) { event in
-    // Any key can change what covers what, but the rules need no look at each.
-    if event["_event"] as? String == "binding-triggered" { refresh() } else { changes.add(data: 1) }
+    guard event["_event"] as? String == "binding-triggered" else { return changes.add(data: 1) }
+    // The key does nothing by itself. If it switched to the scratchpad's mode, the menu
+    // bar would show that for a moment even when there is nothing to open. Starting
+    // this program again, like the other keys do, would take longer.
+    if event["mode"] as? String == "main", event["binding"] as? String == key {
+      queue.async { program.handle(.toggle) }
+    } else {
+      refresh() // any key can change what covers what
+    }
   }
   app.run()
   exit(0)

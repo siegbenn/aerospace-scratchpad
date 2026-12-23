@@ -3,8 +3,11 @@ import AppKit
 /// The icons of apps with a window you cannot see. Clicking one brings it back. On the
 /// main thread only.
 final class MenuBar: NSObject {
-  private static let size: CGFloat = 18
-  private static let gap: CGFloat = 5
+  // Like AeroSpace's workspace numbers.
+  private static let size: CGFloat = 19.5
+  private static let gap: CGFloat = 3.5
+  /// How much of an app icon is a transparent margin, on each side.
+  private static let margin: CGFloat = 25 / 256
 
   private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   private let clicked: (Window) -> Void
@@ -33,9 +36,15 @@ final class MenuBar: NSObject {
     let apps = windows.map { NSRunningApplication(processIdentifier: $0.app) }
     let (size, step) = (Self.size, Self.size + Self.gap)
     let width = CGFloat(windows.count) * step - Self.gap
-    item.button?.image = NSImage(size: NSSize(width: width, height: size), flipped: false) { _ in
+    // The half point puts them level with the numbers.
+    item.button?.image = NSImage(size: NSSize(width: width, height: size + 0.5), flipped: false) { _ in
       for (i, app) in apps.enumerated() {
-        app?.icon?.draw(in: NSRect(x: CGFloat(i) * step, y: 0, width: size, height: size))
+        guard let icon = app?.icon else { continue }
+        let margin = icon.size.width * Self.margin
+        icon.draw(
+          in: NSRect(x: CGFloat(i) * step, y: 0.5, width: size, height: size),
+          from: NSRect(origin: .zero, size: icon.size).insetBy(dx: margin, dy: margin),
+          operation: .sourceOver, fraction: 1)
       }
       return true
     }

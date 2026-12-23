@@ -415,7 +415,11 @@ struct FakeMac {
     let isOpen = now.mode == .scratchpad
     you([isOpen ? closeAndGo.replacingOccurrences(of: "WORKSPACE", with: workspace) : "workspace \(workspace)"])
   }
-  mutating func press(_ mode: Mode) { you(["mode \(mode.rawValue)"]) }
+  /// Super + S.
+  mutating func press(_ mode: Mode) {
+    if mode == .scratchpad { key(.toggle) } else { you(["mode main"]) }
+  }
+  mutating func enter(_ mode: Mode) { you(["mode \(mode.rawValue)"]) }
   mutating func send(_ id: Int) {
     shouldBeHome.remove(id)
     you(["move-node-to-workspace --window-id \(id) \(scratchpadWorkspace)"])

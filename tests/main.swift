@@ -52,6 +52,33 @@ test("Super + S with nothing waiting does nothing") {
   $0.press(.scratchpad)
   expect($0.now.mode == .main && $0.open.isEmpty, "closed")
 }
+test("Super + S with nothing waiting never changes the mode, which the menu bar shows") {
+  $0.close(2)
+  $0.close(3)
+  var pad = $0.pad
+  expect(pad.handle(.toggle, $0.now).isEmpty, "nothing at all")
+}
+test("a quick second Super + S closes it") {
+  $0.key(.toggle)
+  $0.key(.toggle)
+  expect($0.open.isEmpty && $0.now.mode == .main, "closed")
+}
+test("Super + S right after going to another workspace opens it there") {
+  var pad = $0.pad
+  var now = $0.now
+  now.workspace = "2"
+  now.selected = nil
+  expect(pad.handle(.toggle, now).contains(.float(2, on: "2")), "there")
+}
+test("the scratchpad's mode opens it too, or goes away") {
+  $0.enter(.scratchpad)
+  expect($0.open == [2, 3], "open")
+  $0.enter(.main)
+  $0.close(2)
+  $0.close(3)
+  $0.enter(.scratchpad)
+  expect($0.now.mode == .main, "back to main")
+}
 test("an app key opens it with that app selected") {
   $0.key(.appKey(app: 3, bundle: ""))
   expect($0.open == [2, 3] && $0.now.selected?.id == 3 && !$0.openedApp, "open")

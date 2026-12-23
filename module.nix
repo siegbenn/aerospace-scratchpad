@@ -89,7 +89,7 @@ in
       );
 
       mode.main.binding = {
-        "${cfg.modifier}-s" = "mode scratchpad"; # opens it
+        "${cfg.modifier}-s" = "true"; # opens it: the program hears of the key
         "${cfg.modifier}-shift-s" = "move-node-to-workspace S";
         "${cfg.modifier}-backtick" = run "floating"; # the next floating window
         # Last workspace and next one in use, both skipping the scratchpad's
@@ -106,7 +106,7 @@ in
       # Never switched to: the program runs these. The first starts it, because what
       # AeroSpace starts gets the Accessibility permission that sizing windows needs.
       mode.start.binding = {
-        a = run "run '${commands.split}' ${
+        a = run "run ${cfg.modifier}-s '${commands.split}' ${
           toString (lib.mapAttrsToList (app: workspace: "${app}=${workspace}") cfg.appWorkspaces)
         }";
         l = commands.look;

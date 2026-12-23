@@ -52,6 +52,7 @@ enum Event {
   case activated(app: Int32) // before AeroSpace has reacted to it
   case caught(id: Int) // the answer to `Action.catchSelected`
   case appKey(app: Int32?, bundle: String) // nil if it is not running
+  case toggle // Super + S. While it is open, that key goes back to the main mode instead
   case take(to: String?) // nil for the current workspace
   case back, next
   case floating // the next floating window
@@ -133,6 +134,13 @@ struct Scratchpad {
       guard let window = now.windows(on: scratchpadWorkspace).first(where: { $0.id == id })
       else { return [] }
       return open(selecting: window, now)
+
+    case (.toggle, .closed):
+      // You may have gone to another workspace just before.
+      let before = now.workspace == workspace ? [] : react(now)
+      guard state == .closed, let window = nextWaiting(now) else { return before }
+      return before + open(selecting: window, now)
+    case (.toggle, .open): return close(now) // a quick second press
 
     case (.appKey(let app, let bundle), _): return appKey(app, bundle, now)
     // Closes first, as this may be the workspace you are on.
@@ -300,9 +308,13 @@ struct Scratchpad {
 
   private mutating func closedChanged(_ now: Desktop) -> [Action] {
     guard now.mode == .scratchpad else { return [] }
+    return nextWaiting(now).map { open(selecting: $0, now) } ?? [.mode(.main)]
+  }
+
+  /// The window to select when it opens.
+  private func nextWaiting(_ now: Desktop) -> Window? {
     let waiting = now.windows(on: scratchpadWorkspace)
-    let window = waiting.first { $0 == lastSelected } ?? waiting.first
-    return window.map { open(selecting: $0, now) } ?? [.mode(.main)]
+    return waiting.first { $0 == lastSelected } ?? waiting.first
   }
 
   private mutating func openChanged(
