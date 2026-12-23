@@ -49,6 +49,6 @@ private func commands(for action: Action, split: String) -> [String] {
         + " && move-node-to-workspace --focus-follows-window \(workspace)"
         + " && list-windows --focused --format %{window-id}"
     ]
-  case .place, .raise, .openApp, .deselectApp: []
+  case .place, .raise, .unminimize, .openApp, .deselectApp: []
   }
 }

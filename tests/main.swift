@@ -487,6 +487,106 @@ test("Super + ` goes through the scratchpad's windows while it is open") {
   expect($0.now.selected?.id == first && $0.open == [2, 3], "and the first again")
 }
 
+// MARK: Hidden windows
+
+/// Finds them on workspace 1. `windows` has the front one first, which is selected.
+func hidden(
+  _ windows: [(id: Int, frame: CGRect)], layouts: [Int: String] = [:], scratchpad: [Int] = [],
+  app: (Int) -> Int32 = { Int32($0) }
+) -> [Int] {
+  let area = CGRect(x: 0, y: 0, width: 1000, height: 1000)
+  var now = Desktop(area: area)
+  now.windows = windows.map {
+    .init(window: Window(id: $0.id, native: $0.id, app: app($0.id)), workspace: "1", layout: layouts[$0.id] ?? "floating")
+  }
+  var finder = HiddenWindows()
+  return finder.find(
+    now, scratchpad: now.windows.map(\.window).filter { scratchpad.contains($0.id) },
+    on: windows.map { OnScreen(native: $0.id, frame: $0.frame) }, isMinimized: { _ in false }
+  ).map(\.id)
+}
+let full = CGRect(x: 0, y: 0, width: 1000, height: 1000)
+let left = CGRect(x: 0, y: 0, width: 500, height: 1000)
+let right = CGRect(x: 500, y: 0, width: 500, height: 1000)
+let small = CGRect(x: 400, y: 400, width: 200, height: 200)
+
+test("a covered window is hidden, and one in front is not") { _ in
+  expect(hidden([(1, full), (2, small)]) == [2], "covered")
+  expect(hidden([(2, small), (1, full)]) == [], "in front")
+  expect(hidden([(1, left), (2, right)]) == [], "side by side")
+}
+test("two windows can cover one together") { _ in
+  expect(hidden([(1, left), (2, right), (3, small)]) == [3], "covered by both")
+  expect(hidden([(1, left), (3, small)]) == [], "half of it can be seen")
+  expect(hidden([(1, left), (2, left), (3, full)]) == [2], "the same part covered twice counts once")
+}
+test("a window that is mostly covered is hidden") { _ in
+  let most = CGRect(x: 0, y: 0, width: 760, height: 1000)
+  let less = CGRect(x: 0, y: 0, width: 740, height: 1000)
+  expect(hidden([(1, most), (2, full)]) == [2], "24% left")
+  expect(hidden([(1, less), (2, full)]) == [], "26% left")
+}
+test("a window off the screen is hidden") { _ in
+  expect(hidden([(1, small), (2, full.offsetBy(dx: 999, dy: 0))]) == [2], "in the corner")
+}
+test("the open scratchpad hides nothing") { _ in
+  expect(hidden([(1, full), (2, full)], scratchpad: [1]) == [], "the one behind it")
+  expect(hidden([(1, full), (2, full), (3, small)], scratchpad: [1]) == [3], "but others still can")
+}
+test("hidden apps count, macOS's own full screen does not") { _ in
+  expect(hidden([(1, small), (2, small)], layouts: [1: "macos_native_window_of_hidden_app"]) == [1], "Command + H")
+  expect(hidden([(1, small), (2, left)], layouts: [2: "macos_native_fullscreen"]) == [], "full screen")
+}
+test("each app counts once") { _ in
+  expect(hidden([(1, full), (2, small), (3, small), (4, small)], app: { $0 == 4 ? 4 : 2 }) == [4, 2].sorted(), "one each")
+}
+test("minimized windows are remembered where they were, closed ones are not") {
+  var finder = HiddenWindows()
+  let screen = { (now: Desktop) in now.windows.map { OnScreen(native: $0.window.native, frame: now.area) } }
+  func find(_ mac: FakeMac, minimized: Int?) -> [Int] {
+    finder.find(mac.now, scratchpad: [], on: screen(mac.now).prefix(1).map { $0 }) { $0.id == minimized }.map(\.id)
+  }
+  $0.new(11, app: 11)
+  _ = find($0, minimized: nil)
+  $0.close(11) // AeroSpace stops listing it either way
+  expect(find($0, minimized: 11) == [11], "minimized")
+  expect(find($0, minimized: 11) == [11], "still")
+  $0.go("2")
+  expect(find($0, minimized: 11) == [], "not on another workspace")
+  $0.go("1")
+  expect(find($0, minimized: 11) == [11], "back on its own")
+  expect(find($0, minimized: nil) == [], "closed")
+  expect(find($0, minimized: 11) == [], "and then forgotten")
+}
+test("it waits until macOS shows what AeroSpace reports") {
+  $0.new(11, app: 1)
+  let area = $0.now.area
+  let (old, new) = (OnScreen(native: 1001, frame: area), OnScreen(native: 1011, frame: area))
+  expect($0.now.selected?.id == 11, "selected")
+  expect(!HiddenWindows.isSettled($0.now, on: [old, new]), "not in front yet")
+  expect(!HiddenWindows.isSettled($0.now, on: [new]), "one is missing")
+  let away = OnScreen(native: 1001, frame: area.offsetBy(dx: 1511, dy: 948))
+  expect(!HiddenWindows.isSettled($0.now, on: [new, away]), "still in the corner")
+  expect(HiddenWindows.isSettled($0.now, on: [new, old]), "all there")
+}
+test("clicking an icon brings that window to the front") {
+  $0.new([11, 12], app: 4, floating: true)
+  $0.click(1)
+  $0.key(.reveal($0.now.windows.first { $0.window.id == 11 }!.window))
+  expect($0.now.selected?.id == 11 && $0.raised == [11], "in front and selected")
+  $0.key(.reveal(Window(id: 99, native: 99, app: 9)))
+  expect($0.unminimized == 99, "one that AeroSpace does not list is minimized")
+}
+test("clicking an icon closes the scratchpad") {
+  $0.new(11, app: 4, floating: true)
+  $0.press(.scratchpad)
+  let window = $0.now.windows.first { $0.window.id == 11 }!.window
+  var pad = $0.pad
+  expect(pad.handle(.reveal(window), $0.now).contains(.mode(.main)), "at once, not afterwards")
+  $0.key(.reveal(window))
+  expect($0.open.isEmpty && $0.now.selected?.id == 11 && $0.now.mode == .main, "closed")
+}
+
 // MARK: Locking the screen
 
 test("a wake leaves windows where you moved them") {
@@ -541,7 +641,7 @@ for round in 1...400 {
     let app = Int32.random(in: 1...6, using: &random)
     let workspace = ["1", "2", "3", scratchpadWorkspace].randomElement(using: &random)!
     let direction = [Direction.left, .right, .up, .down].randomElement(using: &random)!
-    let choice = Int.random(in: 0...22, using: &random)
+    let choice = Int.random(in: 0...23, using: &random)
     mac.story.append("\(choice)(\(id), app \(app), \(workspace), \(direction))")
     mac.now.time += [0, 0.05, 1, 4].randomElement(using: &random)!
     if ids.count < 8, choice.isMultiple(of: 4) {
@@ -585,6 +685,13 @@ for round in 1...400 {
       let before = mac.now
       mac.key(.floating)
       if isAlone { expect(mac.now.workspace == before.workspace && mac.now.mode == before.mode, "Super + ` stays here") }
+    case 22:
+      guard let hidden = mac.now.windows.first(where: { $0.window.id == id && $0.workspace == mac.now.workspace })
+      else { break }
+      let isAlone = mac.late == nil
+      let wasOpen = mac.open.contains(id)
+      mac.key(.reveal(hidden.window))
+      if isAlone, !wasOpen { expect(mac.now.selected?.id == id && mac.open.isEmpty, "it is selected") }
     default:
       // Not while one is about to appear, as that one is not from before. And a lone
       // window that goes away may as well have been closed.

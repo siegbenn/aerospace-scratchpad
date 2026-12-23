@@ -27,6 +27,7 @@ struct Desktop {
     var isFloating: Bool { layout == "floating" }
     /// Minimized, in a hidden app or in macOS's own full screen.
     var isHidden: Bool { layout.hasPrefix("macos") }
+    var isInHiddenApp: Bool { layout == "macos_native_window_of_hidden_app" }
   }
 
   var mode = Mode.main
@@ -54,6 +55,7 @@ enum Event {
   case take(to: String?) // nil for the current workspace
   case back, next
   case floating // the next floating window
+  case reveal(Window) // one that you cannot see
   case focus(Direction), swap(Direction)
   case fill, grow, shrink, resetSize, turn
 }
@@ -71,6 +73,7 @@ enum Action: Equatable {
   // For macOS
   case place([Placement], above: [Window])
   case raise([Window], above: [Window])
+  case unminimize(Window)
   case openApp
   case deselectApp
 }
@@ -136,6 +139,7 @@ struct Scratchpad {
     case (.back, _): return previousWorkspace.map { close(now) + [.show(workspace: $0)] } ?? []
     case (.next, _): return next(now)
     case (.floating, _): return nextFloating(now)
+    case (.reveal(let window), _): return close(now) + reveal(window, now)
 
     case (.take(let target), .open(let windows, _)):
       guard let selected = now.selected, windows.contains(selected) else { return [] }
@@ -416,6 +420,12 @@ struct Scratchpad {
       }
     }
     return [.select(next.id), .raise(floating.filter { $0 != next } + [next], above: tiled)]
+  }
+
+  private func reveal(_ window: Window, _ now: Desktop) -> [Action] {
+    guard now.windows.contains(where: { $0.window == window }) else { return [.unminimize(window)] }
+    let others = now.windows(on: workspace).filter { $0 != window }
+    return [.select(window.id), .raise([window], above: others)]
   }
 
   private mutating func resize(to size: CGFloat, _ now: Desktop) -> [Action] {

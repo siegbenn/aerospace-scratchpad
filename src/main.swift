@@ -45,7 +45,13 @@ func run(split: String, homes: [String: String]) -> Never {
   // each other until AeroSpace gives up after a second. So the observers below do
   // not get this as their queue, because then the sender waits.
   let queue = DispatchQueue(label: "scratchpad", qos: .userInteractive)
-  let program = queue.sync { Program(commands, split: split, homes: homes) }
+  var program: Program!
+  let menuBar = MenuBar { window in queue.async { program.handle(.reveal(window)) } }
+  queue.sync {
+    program = Program(commands, split: split, homes: homes, on: queue) { windows in
+      DispatchQueue.main.async { menuBar.show(windows) }
+    }
+  }
 
   NSWorkspace.shared.notificationCenter.addObserver(
     forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil
@@ -65,13 +71,31 @@ func run(split: String, homes: [String: String]) -> Never {
       }
     }
   }
+  // These only matter to the menu bar: windows can be dragged over each other, and
+  // apps hidden or quit, without any event from AeroSpace.
+  let refresh = { queue.async { program.refreshHidden() } }
+  NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { _ in refresh() }
+  for name in [
+    NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification,
+    NSWorkspace.didTerminateApplicationNotification,
+  ] {
+    NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: nil) { _ in
+      refresh()
+    }
+  }
   // Several events can come at once, and one look covers them all.
   let changes = DispatchSource.makeUserDataAddSource(queue: queue)
   changes.setEventHandler { program.handle(.changed) }
   changes.resume()
   events.subscribe(
-    to: ["focus-changed", "focused-workspace-changed", "mode-changed", "window-detected"]
-  ) { _ in changes.add(data: 1) }
+    to: [
+      "focus-changed", "focused-workspace-changed", "mode-changed", "window-detected",
+      "binding-triggered",
+    ]
+  ) { event in
+    // Any key can change what covers what, but the rules need no look at each.
+    if event["_event"] as? String == "binding-triggered" { refresh() } else { changes.add(data: 1) }
+  }
   app.run()
   exit(0)
 }

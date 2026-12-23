@@ -32,9 +32,34 @@ private func raise(_ elements: [AXUIElement], _ windows: [Window], above behind:
   }
 }
 
-private func areInFront(_ windows: [Window], of behind: [Window]) -> Bool {
+func isMinimized(_ window: Window) -> Bool {
+  guard let element = element(of: window) else { return false }
+  var value: CFTypeRef?
+  AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &value)
+  return value as? Bool ?? false
+}
+
+func unminimize(_ window: Window) {
+  guard let element = element(of: window) else { return }
+  AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+  AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+  NSRunningApplication(processIdentifier: window.app)?.activate()
+}
+
+/// The front one first.
+func windowsOnScreen() -> [OnScreen] {
   let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
-  let order = (list as? [[String: Any]] ?? []).compactMap { $0[kCGWindowNumber as String] as? Int }
+  return (list as? [[String: Any]] ?? []).compactMap {
+    guard let native = $0[kCGWindowNumber as String] as? Int,
+      let bounds = $0[kCGWindowBounds as String] as? NSDictionary,
+      let frame = CGRect(dictionaryRepresentation: bounds)
+    else { return nil }
+    return OnScreen(native: native, frame: frame)
+  }
+}
+
+private func areInFront(_ windows: [Window], of behind: [Window]) -> Bool {
+  let order = windowsOnScreen().map(\.native)
   let lowest = windows.compactMap { order.firstIndex(of: $0.native) }.max() ?? 0
   let highest = behind.compactMap { order.firstIndex(of: $0.native) }.min() ?? .max
   return lowest < highest

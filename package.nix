@@ -34,7 +34,7 @@ stdenv.mkDerivation {
   checkPhase = ''
     runHook preCheck
     swiftc -O -swift-version 5 -o run-tests \
-      src/{Rules,AppStarts,Layout,Commands}.swift tests/*.swift
+      src/{Rules,AppStarts,Layout,Commands,Hidden}.swift tests/*.swift
     ./run-tests
     runHook postCheck
   '';

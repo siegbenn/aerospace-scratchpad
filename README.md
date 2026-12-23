@@ -106,6 +106,21 @@ Each window follows one rule, the first that fits:
 Every window that gets tiled also splits the one used last. The rules have no way to
 move a window without that, because AeroSpace would add it as another column.
 
+## Hidden windows
+
+The menu bar shows the icon of each app with a window you cannot see on this workspace,
+and nothing if there is none. Clicking an icon brings that window back, and closes the
+scratchpad. A window counts as hidden if:
+
+- other windows of the workspace leave less than a quarter of it visible. The open
+  scratchpad does not count, as it covers the others only for a moment.
+- it is minimized. AeroSpace stops listing those, so the program remembers where they
+  were, until it restarts.
+- its app is hidden with Command + H.
+
+The icons change once things have been quiet for a moment, so that they never hold up
+a key.
+
 ## A locked screen
 
 When the screen locks, macOS hides every window, which looks as if you closed them all.
@@ -124,10 +139,12 @@ AeroSpace remembers where they were and puts them back, one app at a time. For t
 | `src/Rules.swift` | The scratchpad's state machine: an event and what is on screen in, actions out |
 | `src/AppStarts.swift` | The state machine for where apps start |
 | `src/Layout.swift` | How the open scratchpad's windows are arranged |
+| `src/Hidden.swift` | Which windows you cannot see |
 | `src/Commands.swift` | The actions as AeroSpace commands |
 | `src/Program.swift` | Carries them out. The files above touch nothing themselves |
 | `src/AeroSpace.swift` | Talks to AeroSpace through its socket |
 | `src/Windows.swift` | Places windows through Accessibility |
+| `src/MenuBar.swift` | The icons of hidden windows |
 | `src/Launcher.swift` | Keeps it running, and reports problems |
 | `tests/main.swift` | Each rule, then 24,000 random steps |
 | `tests/FakeMac.swift` | Runs the commands on trees of windows like AeroSpace's, and checks what must always be true |
