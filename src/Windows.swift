@@ -15,11 +15,20 @@ func place(_ placements: [Placement], above behind: [Window]) {
     AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position)
     AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, dimensions)
   }
+  raise(elements.map(\.1), placements.map(\.window), above: behind)
+}
+
+/// Brings windows to the front, the last one on top.
+func raise(_ windows: [Window], above behind: [Window]) {
+  raise(windows.compactMap(element), windows, above: behind)
+}
+
+private func raise(_ elements: [AXUIElement], _ windows: [Window], above behind: [Window]) {
   // An app that is just becoming active can still put its own window in front.
   for _ in 1...5 {
-    for (_, element) in elements { AXUIElementPerformAction(element, kAXRaiseAction as CFString) }
+    for element in elements { AXUIElementPerformAction(element, kAXRaiseAction as CFString) }
     usleep(20_000)
-    if areInFront(placements.map(\.window), of: behind) { return }
+    if areInFront(windows, of: behind) { return }
   }
 }
 

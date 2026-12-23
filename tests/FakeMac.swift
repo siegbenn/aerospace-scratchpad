@@ -361,6 +361,7 @@ struct FakeMac {
   var now = Desktop(area: CGRect(x: 0, y: 33, width: 1512, height: 949))
   var frames: [Window: CGRect] = [:]
   var openedApp = false
+  var raised: [Int] = []
   var story: [String] = []
   /// A window that appears after the rules have looked, and before they act.
   var late: (id: Int, app: Int32)?
@@ -540,6 +541,7 @@ struct FakeMac {
       case .place(let placements, let behind):
         for item in placements { frames[item.window] = item.frame }
         expect(Set(placements.map(\.window)).isDisjoint(with: behind), "behind and in front")
+      case .raise(let windows, _): raised = windows.map(\.id)
       case .openApp: openedApp = true
       case .deselectApp: aerospace.activeApp = nil
       default: break

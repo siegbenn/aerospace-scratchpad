@@ -35,6 +35,7 @@ final class Program {
       case .place(let placements, let behind):
         place(placements, above: behind)
         UserDefaults.standard.set(placements.map(\.window.id), forKey: "open")
+      case .raise(let windows, let behind): raise(windows, above: behind)
       case .openApp:
         if let app { NSWorkspace.shared.openApplication(at: app, configuration: .init()) }
       case .deselectApp:
@@ -66,6 +67,7 @@ extension Event {
     case "take": self = .take(to: words.count > 1 ? words[1] : nil)
     case "back": self = .back
     case "next": self = .next
+    case "floating": self = .floating
     case "fill": self = .fill
     case "grow": self = .grow
     case "shrink": self = .shrink

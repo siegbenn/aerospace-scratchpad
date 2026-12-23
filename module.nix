@@ -91,6 +91,7 @@ in
       mode.main.binding = {
         "${cfg.modifier}-s" = "mode scratchpad"; # opens it
         "${cfg.modifier}-shift-s" = "move-node-to-workspace S";
+        "${cfg.modifier}-backtick" = run "floating"; # the next floating window
         # Last workspace and next one in use, both skipping the scratchpad's
         "${cfg.modifier}-tab" = run "back";
         "${cfg.modifier}-shift-tab" = run "next";

@@ -53,6 +53,7 @@ enum Event {
   case appKey(app: Int32?, bundle: String) // nil if it is not running
   case take(to: String?) // nil for the current workspace
   case back, next
+  case floating // the next floating window
   case focus(Direction), swap(Direction)
   case fill, grow, shrink, resetSize, turn
 }
@@ -69,6 +70,7 @@ enum Action: Equatable {
   case catchSelected(to: String)
   // For macOS
   case place([Placement], above: [Window])
+  case raise([Window], above: [Window])
   case openApp
   case deselectApp
 }
@@ -133,6 +135,7 @@ struct Scratchpad {
     // Closes first, as this may be the workspace you are on.
     case (.back, _): return previousWorkspace.map { close(now) + [.show(workspace: $0)] } ?? []
     case (.next, _): return next(now)
+    case (.floating, _): return nextFloating(now)
 
     case (.take(let target), .open(let windows, _)):
       guard let selected = now.selected, windows.contains(selected) else { return [] }
@@ -389,6 +392,30 @@ struct Scratchpad {
     let used = Set(now.windows.map(\.workspace)).subtracting([scratchpadWorkspace]).sorted()
     let next = used.first { $0 > workspace } ?? used.first
     return next.map { close(now) + [.show(workspace: $0)] } ?? []
+  }
+
+  /// Selects each floating window in turn and then the tiled one used last. Tiled ones
+  /// can cover them, so this brings all to the front. While the scratchpad is open, it
+  /// goes through its windows, which are in front already.
+  private func nextFloating(_ now: Desktop) -> [Action] {
+    if case .open(let windows, _) = state {
+      let i = windows.firstIndex { $0 == now.selected } ?? -1
+      return windows.isEmpty ? [] : [.select(windows[(i + 1) % windows.count].id)]
+    }
+    let here = now.windows.filter { $0.workspace == workspace && !$0.isHidden }
+    let floating = here.filter(\.isFloating).map(\.window).sorted { $0.id < $1.id }
+    let tiled = here.filter { !$0.isFloating }.map(\.window)
+    guard let first = floating.first else { return [] }
+
+    var next = first
+    if let i = floating.firstIndex(where: { $0 == now.selected }) {
+      if i + 1 < floating.count {
+        next = floating[i + 1]
+      } else if let last = used.first(where: tiled.contains) ?? tiled.first {
+        return [.select(last.id)]
+      }
+    }
+    return [.select(next.id), .raise(floating.filter { $0 != next } + [next], above: tiled)]
   }
 
   private mutating func resize(to size: CGFloat, _ now: Desktop) -> [Action] {

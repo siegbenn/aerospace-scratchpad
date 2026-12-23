@@ -23,7 +23,7 @@ programs.aerospace-scratchpad = {
 };
 ```
 
-This adds the keys Super + S, Super + Tab and Super + Shift + 1 to 9 to yours. For an
+This adds the keys Super + S, Super + backtick, Super + Tab and Super + Shift + 1 to 9 to yours. For an
 app key that also finds windows in the scratchpad, bind
 `exec-and-forget <path to aerospace-scratchpad> app 'Spotify'`. Allow AeroSpace in System
 Settings > Privacy & Security > Accessibility. The scratchpad uses the same permission.
@@ -62,6 +62,7 @@ scratchpad. macOS remembers one window per app, and it is often the wrong one.
 | A new window from one of its apps | An ordinary window | Joins it |
 | A new window from another app | An ordinary window | Closes |
 | Super + arrows, with Shift to swap | Acts on the workspace | Stays inside it |
+| Super + backtick | Brings floating windows to the front and selects the next one, then the tiled one | Selects its next window |
 | Super + F, J, minus, equal, 0 | Acts on the workspace | Fill, turn, shrink, grow, normal size |
 | Super + T, Super + Shift + 1 to 9 | Acts on the workspace | Tiles the window here or there, and closes |
 | Super + Shift + S | Adds the window, and stays here | Sends the window back; closes after the last one |

@@ -448,6 +448,45 @@ test("a moved window splits the last one used") {
   expect($0.tree("2") == "h[11 v[12 h[13 v[51 52]]]]", $0.tree("2"))
 }
 
+// MARK: Floating windows
+
+test("Super + ` goes through the floating windows, and back") {
+  $0.new(11, app: 1)
+  $0.new([12, 13], app: 2, floating: true)
+  $0.click(11)
+  $0.key(.floating)
+  expect($0.now.selected?.id == 12 && Set($0.raised) == [12, 13], "all in front, the first selected")
+  expect($0.raised.last == 12, "the selected one on top")
+  $0.key(.floating)
+  expect($0.now.selected?.id == 13, "the next one")
+  $0.key(.floating)
+  expect($0.now.selected?.id == 11, "back to the window you were in")
+  expect($0.isAt(12, "1") && $0.isAt(13, "1") && $0.isAt(11, "1", tiled: true), "nothing moves")
+}
+test("Super + ` only sees this workspace") {
+  $0.new(11, app: 1, floating: true)
+  $0.go("2")
+  $0.new(12, app: 2)
+  $0.key(.floating)
+  expect($0.now.selected?.id == 12 && $0.now.workspace == "2", "nothing floats here")
+}
+test("Super + ` starts over where nothing is tiled") {
+  $0.go("2")
+  $0.new([11, 12], app: 1, floating: true)
+  $0.click(12)
+  $0.key(.floating)
+  expect($0.now.selected?.id == 11, "the first one again")
+}
+test("Super + ` goes through the scratchpad's windows while it is open") {
+  $0.new(11, app: 1, floating: true)
+  $0.press(.scratchpad)
+  let first = $0.now.selected?.id
+  $0.key(.floating)
+  expect($0.now.selected?.id != first && $0.open == [2, 3], "the other one")
+  $0.key(.floating)
+  expect($0.now.selected?.id == first && $0.open == [2, 3], "and the first again")
+}
+
 // MARK: Locking the screen
 
 test("a wake leaves windows where you moved them") {
@@ -502,7 +541,7 @@ for round in 1...400 {
     let app = Int32.random(in: 1...6, using: &random)
     let workspace = ["1", "2", "3", scratchpadWorkspace].randomElement(using: &random)!
     let direction = [Direction.left, .right, .up, .down].randomElement(using: &random)!
-    let choice = Int.random(in: 0...21, using: &random)
+    let choice = Int.random(in: 0...22, using: &random)
     mac.story.append("\(choice)(\(id), app \(app), \(workspace), \(direction))")
     mac.now.time += [0, 0.05, 1, 4].randomElement(using: &random)!
     if ids.count < 8, choice.isMultiple(of: 4) {
@@ -541,6 +580,11 @@ for round in 1...400 {
     case 19:
       if mac.now.mode == .main, workspace != scratchpadWorkspace { mac.moveTo(workspace) }
     case 20: mac.restart()
+    case 21:
+      let isAlone = mac.late == nil
+      let before = mac.now
+      mac.key(.floating)
+      if isAlone { expect(mac.now.workspace == before.workspace && mac.now.mode == before.mode, "Super + ` stays here") }
     default:
       // Not while one is about to appear, as that one is not from before. And a lone
       // window that goes away may as well have been closed.
