@@ -17,6 +17,8 @@ final class MenuBar: NSObject {
     // Always there, but empty. When it came and went, it once got no place in the bar.
     item.isVisible = true
     item.length = 0
+    // Always the same, as menu bar managers recognize items by it.
+    item.button?.setAccessibilityLabel("Hidden windows")
     item.button?.target = self
     item.button?.action = #selector(click)
   }
@@ -39,7 +41,6 @@ final class MenuBar: NSObject {
     }
     let names = apps.compactMap { $0?.localizedName }.joined(separator: ", ")
     item.button?.toolTip = "Hidden: \(names)"
-    item.button?.setAccessibilityLabel("Hidden windows: \(names)")
   }
 
   @objc private func click() {

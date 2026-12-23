@@ -118,6 +118,9 @@ scratchpad. A window counts as hidden if:
   were, until it restarts.
 - its app is hidden with Command + H.
 
+A menu bar manager such as Thaw may put the icons in its hidden section at first. Move
+them to the visible one once.
+
 The icons change once things have been quiet for a moment, so that they never hold up
 a key.
 
