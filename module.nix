@@ -24,7 +24,6 @@ let
   openKeys = {
     t = run "take"; # tiles the window on this workspace
     f = run "fill";
-    j = run "turn";
     minus = run "shrink";
     equal = run "grow";
     "0" = run "reset-size";

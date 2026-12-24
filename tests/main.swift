@@ -118,11 +118,12 @@ test("going to its workspace while it is empty goes back") {
 test("windows come back in the same places and the same one selected") {
   $0.press(.scratchpad)
   $0.click(3)
+  $0.drag(2, to: CGRect(x: 40, y: 60, width: 300, height: 700))
   $0.key(.swap(.left))
-  let places = $0.frames
+  let places = [$0.frame(2), $0.frame(3)]
   $0.press(.main)
   $0.press(.scratchpad)
-  expect($0.frames == places && $0.now.selected?.id == 3, "same")
+  expect([$0.frame(2), $0.frame(3)] == places && $0.now.selected?.id == 3, "same")
 }
 
 // MARK: Closing
@@ -154,8 +155,9 @@ test("the key of an app that is not running closes it") {
 }
 test("closing its last window closes it") {
   $0.press(.scratchpad)
+  let before = $0.frame(3)
   $0.close(2)
-  expect($0.frame(3).width > 1200, "the other one gets the room")
+  expect($0.frame(3) == before, "the other one stays as it is")
   $0.close(3)
   expect($0.open.isEmpty, "closed")
 }
@@ -247,12 +249,89 @@ test("arrow keys stay inside it") {
   $0.key(.focus(.right))
   expect($0.now.selected?.id == 3, "to the right")
 }
-test("windows swap places") {
+test("windows swap places, and keep their sizes") {
   $0.press(.scratchpad)
+  $0.drag(2, to: CGRect(x: 100, y: 200, width: 300, height: 400))
+  $0.drag(3, to: CGRect(x: 800, y: 300, width: 500, height: 300))
   $0.click(3)
-  let (a, b) = ($0.frame(2), $0.frame(3))
   $0.key(.swap(.left))
-  expect($0.frame(3) == a && $0.frame(2) == b && $0.now.selected?.id == 3, "swapped")
+  expect($0.frame(3) == CGRect(x: 0, y: 250, width: 500, height: 300), "\($0.frame(3))")
+  expect($0.frame(2) == CGRect(x: 900, y: 250, width: 300, height: 400), "\($0.frame(2))")
+  expect($0.now.selected?.id == 3, "the same one selected")
+}
+test("windows stay where you put them, at the size you gave them") {
+  let (a, b) = (CGRect(x: 30, y: 50, width: 333, height: 777), CGRect(x: 200, y: 90, width: 801, height: 402))
+  $0.press(.scratchpad)
+  $0.drag(2, to: a)
+  $0.drag(3, to: b)
+  func same(_ mac: FakeMac, _ when: String) { expect(mac.frame(2) == a && mac.frame(3) == b, when) }
+  $0.press(.main)
+  $0.press(.scratchpad)
+  same($0, "closed and opened")
+  $0.click(2)
+  $0.click(3)
+  same($0, "selected")
+  $0.new(4, app: 2)
+  same($0, "another one joins")
+  $0.close(4)
+  same($0, "and goes")
+  $0.goKey("5")
+  $0.press(.scratchpad)
+  same($0, "on another workspace")
+  $0.press(.main)
+  $0.restart()
+  $0.press(.scratchpad)
+  same($0, "after a restart")
+  $0.lock([1, 3, 2])
+  $0.press(.main)
+  $0.press(.scratchpad)
+  same($0, "after a wake")
+}
+test("one moved just before it closes stays there too") {
+  $0.press(.scratchpad)
+  let window = $0.now.windows.first { $0.window.id == 2 }!.window
+  let place = CGRect(x: 10, y: 50, width: 400, height: 300)
+  $0.frames[window] = place // the program has not noticed yet
+  $0.key(.toggle)
+  $0.press(.scratchpad)
+  expect($0.frame(2) == place, "there")
+}
+test("also when another app's window closes it at that moment") {
+  $0.press(.scratchpad)
+  $0.late = (4, 4)
+  let place = CGRect(x: 10, y: 50, width: 400, height: 300)
+  $0.drag(2, to: place)
+  expect($0.open.isEmpty, "closed")
+  $0.press(.scratchpad)
+  expect($0.frame(2) == place, "there")
+}
+test("a window comes in at its own size, and not exactly over another") {
+  $0.press(.scratchpad)
+  expect($0.frame(2).size == CGSize(width: 600, height: 400) && $0.frame(3).size == $0.frame(2).size, "its size")
+  expect($0.frame(2).origin != $0.frame(3).origin, "both can be seen")
+}
+test("a window that joins stays where its app opened it") {
+  $0.press(.scratchpad)
+  $0.new(4, app: 2)
+  expect($0.frame(4) == CGRect(x: 100, y: 100, width: 600, height: 400), "there")
+}
+test("windows that cover each other keep their order") {
+  $0.press(.scratchpad)
+  $0.new(4, app: 2)
+  for id in [3, 4, 2] { $0.click(id) }
+  $0.press(.main)
+  $0.press(.scratchpad)
+  expect($0.inFront == [3, 4, 2], "\($0.inFront)")
+}
+test("a window from a larger screen comes back in reach") {
+  $0.press(.scratchpad)
+  $0.drag(2, to: CGRect(x: 1000, y: 100, width: 400, height: 300))
+  $0.press(.main)
+  $0.now.area = CGRect(x: 0, y: 33, width: 900, height: 600)
+  $0.press(.scratchpad)
+  expect($0.frame(2) == CGRect(x: 250, y: 183, width: 400, height: 300), "in the middle, \($0.frame(2))")
+  $0.now.area = CGRect(x: 0, y: 33, width: 1512, height: 949)
+  $0.drag(2, to: $0.frame(2)) // the one time that it is not where you put it
 }
 test("Super + F fills the screen and goes back") {
   $0.press(.scratchpad)
@@ -270,8 +349,19 @@ test("Super + F fills the screen and goes back") {
   $0.press(.scratchpad)
   expect($0.frame(3) != $0.now.area, "closing ends it")
 }
-test("it grows, shrinks and turns") {
+test("moving a window that fills the screen ends that, and it stays there") {
   $0.press(.scratchpad)
+  $0.key(.fill)
+  let place = CGRect(x: 10, y: 50, width: 400, height: 300)
+  $0.drag($0.now.selected!.id, to: place)
+  $0.press(.main)
+  $0.press(.scratchpad)
+  expect($0.frame($0.now.selected!.id) == place, "there")
+}
+test("only the selected window grows and shrinks") {
+  $0.press(.scratchpad)
+  $0.click(2)
+  let other = $0.frame(3)
   let before = $0.frame(2)
   $0.key(.grow)
   expect($0.frame(2).width > before.width, "grows")
@@ -279,9 +369,8 @@ test("it grows, shrinks and turns") {
   for _ in 1...20 { $0.key(.shrink) }
   expect($0.frame(2).width > 300, "not too small")
   $0.key(.resetSize)
-  expect($0.frame(2) == before, "normal")
-  $0.key(.turn)
-  expect($0.frame(2).width > $0.frame(2).height && $0.frame(3).minY > $0.frame(2).maxY, "stacked")
+  expect($0.frame(2).width == 1270, "normal")
+  expect($0.frame(3) == other, "the other one stays")
 }
 test("a new window from one of its apps joins it") {
   $0.press(.scratchpad)
@@ -669,7 +758,7 @@ for round in 1...400 {
     let app = Int32.random(in: 1...6, using: &random)
     let workspace = ["1", "2", "3", scratchpadWorkspace].randomElement(using: &random)!
     let direction = [Direction.left, .right, .up, .down].randomElement(using: &random)!
-    let choice = Int.random(in: 0...23, using: &random)
+    let choice = Int.random(in: 0...24, using: &random)
     mac.story.append("\(choice)(\(id), app \(app), \(workspace), \(direction))")
     mac.now.time += [0, 0.05, 1, 4].randomElement(using: &random)!
     if ids.count < 8, choice.isMultiple(of: 4) {
@@ -702,12 +791,17 @@ for round in 1...400 {
     case 13: mac.key(.take(to: workspace == scratchpadWorkspace ? nil : workspace))
     case 14: mac.key(.focus(direction))
     case 15: mac.key(.swap(direction))
-    case 16: mac.key([.fill, .turn].randomElement(using: &random)!)
+    case 16: mac.key(.fill)
     case 17: mac.key([.grow, .shrink, .resetSize].randomElement(using: &random)!)
     case 18: mac.key([.back, .next].randomElement(using: &random)!)
     case 19:
       if mac.now.mode == .main, workspace != scratchpadWorkspace { mac.moveTo(workspace) }
     case 20: mac.restart()
+    case 24:
+      guard let own = mac.open.randomElement(using: &random) else { break }
+      mac.drag(own, to: CGRect(
+        x: Int.random(in: 0...1400, using: &random), y: Int.random(in: 33...900, using: &random),
+        width: Int.random(in: 100...1500, using: &random), height: Int.random(in: 80...900, using: &random)))
     case 21:
       let isAlone = mac.late == nil
       let before = mac.now

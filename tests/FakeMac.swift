@@ -362,6 +362,7 @@ struct FakeMac {
   var frames: [Window: CGRect] = [:]
   var openedApp = false
   var raised: [Int] = []
+  var inFront: [Int] = [] // the scratchpad's windows, the last one on top
   var unminimized: Int?
   var story: [String] = []
   /// A window that appears after the rules have looked, and before they act.
@@ -371,6 +372,7 @@ struct FakeMac {
   private var firstSeen: [Int32: TimeInterval] = [:]
   private var shouldBeHome: Set<Int> = []
   private var isUneven = false // see `check`
+  private var arranged: [Window: CGRect] = [:] // where you put the scratchpad's windows
   private var echoed: Window? // what was selected before an echo
   /// Whether macOS tells the program about it before AeroSpace shows it.
   var echoesAreEarly = false
@@ -408,6 +410,13 @@ struct FakeMac {
     look()
   }
 
+  /// Moves and resizes a window with the mouse.
+  mutating func drag(_ id: Int, to frame: CGRect) {
+    guard let window = now.windows.first(where: { $0.window.id == id })?.window else { return }
+    frames[window] = frame
+    arranged[window] = frame
+    settle()
+  }
   mutating func click(_ id: Int) { aerospace.select(id); settle() }
   mutating func go(_ workspace: String) { you(["workspace \(workspace)"]) }
   /// Super + 1 to 9.
@@ -433,8 +442,19 @@ struct FakeMac {
   mutating func close(_ id: Int) { aerospace.remove(id); settle() }
   mutating func key(_ event: Event) {
     if case .take = event, let id = now.selected?.id { shouldBeHome.remove(id) }
-    run(pad.handle(event, now))
+    run(pad.handle(event, withFrames()))
+    switch event {
+    case .swap, .grow, .shrink, .resetSize:
+      for window in padWindows { arranged[window] = pad.layout.frames[window] }
+    default: break
+    }
     settle()
+  }
+  /// What the program reads from the apps for keys, and once things are quiet.
+  private func withFrames() -> Desktop {
+    var now = now
+    for window in pad.unread(now) { now.frames[window] = frames[window] }
+    return now
   }
   /// The Dock or Command + Tab. The program may hear of it before AeroSpace acts.
   mutating func activate(_ app: Int32, early: Bool = true) {
@@ -477,9 +497,10 @@ struct FakeMac {
   mutating func restart() {
     settle()
     if case .open(let windows, _) = pad.state {
-      pad = Scratchpad(now, leftOpen: windows.map(\.id), homes: Self.homes)
+      pad = Scratchpad(now, leftOpen: windows.map(\.id), filled: pad.layout.filled?.id,
+        frames: pad.layout.frames, homes: Self.homes)
     } else {
-      pad = Scratchpad(now, leftOpen: [], homes: Self.homes)
+      pad = Scratchpad(now, leftOpen: [], frames: pad.layout.frames, homes: Self.homes)
     }
     firstSeen = firstSeen.mapValues { _ in -.infinity }
     settle()
@@ -497,11 +518,12 @@ struct FakeMac {
     let before = now
     let padBefore = padWindows
     for _ in 1...12 {
-      let actions = pad.handle(.changed, now)
+      let actions = pad.handle(.changed, withFrames())
       if actions.isEmpty, late == nil, deliverEcho() { continue }
       if actions.isEmpty, late == nil {
         if let echoed { must(now.selected == echoed && pad.state == .closed, "an echo opens nothing") }
         echoed = nil
+        must(pad.handle(.quiet, withFrames()).isEmpty, "looking does nothing")
         checkOthers(before, padBefore)
         new = []
         return
@@ -544,7 +566,8 @@ struct FakeMac {
           run(pad.handle(.caught(id: id), seen ?? now))
         }
       case .place(let placements, let behind):
-        for item in placements { frames[item.window] = item.frame }
+        for item in placements { if let frame = item.frame { frames[item.window] = frame } }
+        inFront = placements.map(\.window.id)
         expect(Set(placements.map(\.window)).isDisjoint(with: behind), "behind and in front")
       case .raise(let windows, _): raised = windows.map(\.id)
       case .unminimize(let window): unminimized = window.id
@@ -562,6 +585,16 @@ struct FakeMac {
     now.selected = aerospace.selected
     now.activeApp = aerospace.activeApp
     now.windows = aerospace.placed()
+    // AeroSpace keeps the scratchpad's workspace in a corner, and does not put windows
+    // back exactly where they were.
+    for placed in now.windows {
+      let old = frames[placed.window] ?? CGRect(x: 100, y: 100, width: 600, height: 400)
+      let isInCorner = old.origin == CGPoint(x: 1511, y: 981)
+      frames[placed.window] =
+        if placed.workspace == scratchpadWorkspace {
+          CGRect(origin: CGPoint(x: 1511, y: 981), size: old.size)
+        } else if isInCorner { CGRect(x: 7, y: 41, width: old.width, height: old.height) } else { old }
+    }
   }
 
   func tree(_ workspace: String) -> String { aerospace.root(workspace).text }
@@ -626,7 +659,7 @@ struct FakeMac {
     case .closed:
       must(now.mode == .main, "closed: main mode")
       let left = now.windows.filter {
-        $0.isFloating && $0.workspace != scratchpadWorkspace && frames[$0.window] != nil
+        $0.isFloating && $0.workspace != scratchpadWorkspace && inFront.contains($0.window.id)
       }
       must(left.isEmpty, "closed: none of its windows float on a workspace")
     case .open(let windows, let behind):
@@ -637,7 +670,13 @@ struct FakeMac {
       must(behind.isDisjoint(with: windows), "open: not also behind")
       for window in windows {
         must(now.isFloating(window, on: now.workspace), "open: they float here")
-        must(frames[window].map(now.area.contains) == true, "open: they are on screen")
+        let visible = frames[window]!.intersection(now.area)
+        must(visible.width >= 40 && visible.height >= 40, "open: they are on screen")
+        if pad.layout.filled == window {
+          must(frames[window] == now.area, "open: it fills the screen")
+        } else if let place = arranged[window] {
+          must(frames[window] == place, "open: window \(window.id) is where you put it")
+        }
       }
       let apps = Set(windows.map(\.app))
       for window in now.windows(on: now.workspace) where !windows.contains(window) {

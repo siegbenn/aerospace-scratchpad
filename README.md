@@ -1,7 +1,8 @@
 # aerospace-scratchpad
 
 An Omarchy-style scratchpad for [AeroSpace](https://github.com/nikitabobko/AeroSpace):
-windows you keep at hand, which open over whatever you are doing and go away again.
+windows you keep at hand, which open over whatever you are doing and go away again. They
+are not tiled: each comes back where you put it, at the size you gave it.
 
 It also:
 
@@ -106,10 +107,9 @@ While the scratchpad is open, these act on its windows. Otherwise they do what y
 
 | Keys | Do |
 |---|---|
-| Super + arrows | Select a window. With Shift, swap it |
+| Super + arrows | Select a window. With Shift, change places with it |
 | Super + F | Fill the screen, or go back |
-| Super + J | Turn the windows: side by side or stacked |
-| Super + minus, equal, 0 | Shrink, grow, normal size |
+| Super + minus, equal, 0 | Shrink or grow the window, or give it the normal size in the middle |
 | Super + T | Take the window out, and tile it here |
 | Super + 1 to 9 | Close the scratchpad and go to a workspace |
 
@@ -123,7 +123,7 @@ stateDiagram-v2
     [*] --> Closed
     Closed --> Open: Super + S, or one of its windows is selected
     Open --> Closed: Super + S, or something else is selected
-    Open --> Open: arrange, add or remove windows
+    Open --> Open: move, add or remove windows
 ```
 
 | State | Windows | AeroSpace mode | Menu bar |
@@ -146,13 +146,27 @@ scratchpad. macOS remembers one window per app, and it is often the wrong one.
 | A new window from another app | An ordinary window | Closes |
 | Super + arrows, with Shift to swap | Acts on the workspace | Stays inside it |
 | Super + backtick | Brings floating windows to the front and selects the next one, then the tiled one | Selects its next window |
-| Super + F, J, minus, equal, 0 | Acts on the workspace | Fill, turn, shrink, grow, normal size |
+| Super + F, minus, equal, 0 | Acts on the workspace | Fill, shrink, grow, normal size, for that window only |
+| You move or resize a window | | It stays that way |
 | Super + T, Super + Shift + 1 to 9 | Acts on the workspace | Tiles the window here or there, and closes |
 | Super + Shift + S | Adds the window, and stays here | Sends the window back; closes after the last one |
 | Its last window is closed | | Closes |
 
-Windows keep their order, and the last one used is selected again. Super + Tab
-never leads to `S`.
+The last window used is selected again, in front of the others. Super + Tab never leads
+to `S`.
+
+### Where its windows are
+
+- A window stays where you put it, at the size you gave it: when the scratchpad closes,
+  on any workspace, and after a restart of the program. Nothing that happens to one
+  window moves another.
+- A window you send there keeps its size, up to 84% of the screen, and starts in the
+  middle. If another one is there already, it goes a little to the side.
+- A window that joins stays where its app opened it.
+- Closing the scratchpad or selecting another window ends Super + F, and the window goes
+  back to where it was. Moving it with the mouse ends it too, and it stays there.
+- A window that would be out of reach, because the screen was larger before, comes to the
+  middle.
 
 ## Where apps start
 
@@ -224,7 +238,7 @@ AeroSpace remembers where they were and puts them back, one app at a time. For t
 |---|---|
 | `src/Rules.swift` | The scratchpad's state machine: an event and what is on screen in, actions out |
 | `src/AppStarts.swift` | The state machine for where apps start |
-| `src/Layout.swift` | How the open scratchpad's windows are arranged |
+| `src/Layout.swift` | Where the scratchpad's windows are |
 | `src/Hidden.swift` | Which windows you cannot see |
 | `src/Commands.swift` | The actions as AeroSpace commands |
 | `src/Program.swift` | Carries them out. The files above touch nothing themselves |

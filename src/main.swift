@@ -71,9 +71,9 @@ func run(key: String, split: String, homes: [String: String]) -> Never {
       }
     }
   }
-  // These only matter to the menu bar: windows can be dragged over each other, and
-  // apps hidden or quit, without any event from AeroSpace.
-  let refresh = { queue.async { program.refreshHidden() } }
+  // AeroSpace has no event for these: windows are dragged or resized, and apps hidden
+  // or quit.
+  let refresh = { queue.async { program.refresh() } }
   NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { _ in refresh() }
   for name in [
     NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification,

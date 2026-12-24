@@ -8,6 +8,9 @@ final class Program {
   private let showHidden: ([Window]) -> Void
   private var now: Desktop
   private var pad: Scratchpad
+  /// Whether nothing has happened since the last look. Then a key does not wait for
+  /// another one, which takes AeroSpace a while.
+  private var isFresh = false
   private var hidden = HiddenWindows()
   private var nextRefresh: DispatchWorkItem?
 
@@ -21,18 +24,25 @@ final class Program {
     self.showHidden = showHidden
     now = aerospace.look()
     pad = Scratchpad(
-      now, leftOpen: UserDefaults.standard.array(forKey: "open") as? [Int] ?? [], homes: homes)
+      now, leftOpen: UserDefaults.standard.array(forKey: "open") as? [Int] ?? [],
+      filled: UserDefaults.standard.object(forKey: "filled") as? Int,
+      frames: savedFrames(), homes: homes)
     handle(.changed)
   }
 
   /// `app` is for the keys that open one.
   func handle(_ event: Event, app: URL? = nil) {
     switch event {
-    case .activated, .caught: break // no time to look first
-    default: now = aerospace.look()
+    case .activated, .caught: now.frames = [:] // no time to look first
+    case .changed: now = withFrames(aerospace.look())
+    default: now = withFrames(isFresh ? now.refreshed() : aerospace.look())
     }
     let actions = pad.handle(event, now)
 
+    var arrangement: Arrangement?
+    for case .place(let placements, let behind) in actions {
+      arrangement = Arrangement(placements, above: behind)
+    }
     var answer: [String] = []
     for request in requests(for: actions, split: split) {
       answer = aerospace.run(request)
@@ -41,9 +51,10 @@ final class Program {
       switch action {
       case .catchSelected:
         if let id = answer.first.flatMap({ Int($0) }) { handle(.caught(id: id)) }
-      case .place(let placements, let behind):
-        place(placements, above: behind)
+      case .place(let placements, _):
+        arrangement?.finish()
         UserDefaults.standard.set(placements.map(\.window.id), forKey: "open")
+        save(pad.layout)
       case .raise(let windows, let behind): raise(windows, above: behind)
       case .unminimize(let window): unminimize(window)
       case .openApp:
@@ -54,26 +65,44 @@ final class Program {
       default: break
       }
     }
-    refreshHidden()
+    refresh()
   }
 
-  /// Finds the hidden windows once things are quiet, so that it never holds up a key.
+  /// Adds the frames that the rules need.
+  private func withFrames(_ now: Desktop) -> Desktop {
+    var now = now
+    for window in pad.unread(now) { now.frames[window] = frame(of: window) }
+    return now
+  }
+
+  /// Notices where you put the scratchpad's windows, and finds the hidden windows. Once
+  /// things are quiet, so that it never holds up a key.
   /// Looks again while macOS is still catching up, but not forever.
-  func refreshHidden(tries: Int = 10) {
+  func refresh(tries: Int = 10) {
     nextRefresh?.cancel()
-    let refresh = DispatchWorkItem { [self] in
-      let now = aerospace.look()
+    isFresh = false
+    let work = DispatchWorkItem { [self] in
+      now = aerospace.look()
       let screen = windowsOnScreen()
-      if tries > 1, !HiddenWindows.isSettled(now, on: screen) {
-        return refreshHidden(tries: tries - 1)
+      if HiddenWindows.isSettled(now, on: screen) {
+        noticeFrames()
+        isFresh = true
+      } else if tries > 1 {
+        return refresh(tries: tries - 1)
       }
       var scratchpad: [Window] = []
       if case .open(let windows, _) = pad.state { scratchpad = windows }
       showHidden(
         hidden.find(now, scratchpad: scratchpad, on: screen, isMinimized: isMinimized))
     }
-    nextRefresh = refresh
-    queue.asyncAfter(deadline: .now() + 0.05, execute: refresh)
+    nextRefresh = work
+    queue.asyncAfter(deadline: .now() + 0.05, execute: work)
+  }
+
+  private func noticeFrames() {
+    let before = pad.layout.frames
+    _ = pad.handle(.quiet, withFrames(now))
+    if pad.layout.frames != before { save(pad.layout) }
   }
 
   func pressed(appKey name: String) {
@@ -87,6 +116,23 @@ final class Program {
     let bundle = Bundle(url: url)?.bundleIdentifier ?? ""
     handle(.appKey(app: running?.processIdentifier, bundle: bundle), app: url)
   }
+}
+
+// So that a restart does not lose where the windows were.
+
+private func save(_ layout: Layout) {
+  UserDefaults.standard.set(layout.filled?.id, forKey: "filled")
+  let texts = layout.frames.map { ("\($0.id) \($0.native) \($0.app)", NSStringFromRect($1)) }
+  UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: texts), forKey: "frames")
+}
+
+private func savedFrames() -> [Window: CGRect] {
+  let texts = UserDefaults.standard.dictionary(forKey: "frames") as? [String: String] ?? [:]
+  return Dictionary(uniqueKeysWithValues: texts.compactMap { key, frame in
+    let words = key.split(separator: " ").compactMap { Int($0) }
+    guard words.count == 3 else { return nil }
+    return (Window(id: words[0], native: words[1], app: Int32(words[2])), NSRectFromString(frame))
+  })
 }
 
 extension Event {
@@ -103,7 +149,6 @@ extension Event {
     case "grow": self = .grow
     case "shrink": self = .shrink
     case "reset-size": self = .resetSize
-    case "turn": self = .turn
     case "focus": if let direction { self = .focus(direction) } else { return nil }
     case "swap": if let direction { self = .swap(direction) } else { return nil }
     default: return nil

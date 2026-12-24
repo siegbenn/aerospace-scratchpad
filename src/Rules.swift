@@ -36,6 +36,8 @@ struct Desktop {
   var windows: [Placed] = []
   var activeApp: Int32?
   var area = CGRect.zero // without the menu bar, from the top left
+  /// Of the windows that `Scratchpad.unread` names, once they are where they belong.
+  var frames: [Window: CGRect] = [:]
   var time: TimeInterval = 0
 
   func windows(on workspace: String) -> [Window] {
@@ -50,6 +52,7 @@ struct Desktop {
 enum Event {
   case changed // a window, workspace or mode, in any way
   case activated(app: Int32) // before AeroSpace has reacted to it
+  case quiet // nothing has happened for a moment, so windows are where you left them
   case caught(id: Int) // the answer to `Action.catchSelected`
   case appKey(app: Int32?, bundle: String) // nil if it is not running
   case toggle // Super + S
@@ -58,7 +61,7 @@ enum Event {
   case floating // the next floating window
   case reveal(Window) // one that you cannot see
   case focus(Direction), swap(Direction)
-  case fill, grow, shrink, resetSize, turn
+  case fill, grow, shrink, resetSize
 }
 
 /// There is no plain "move": a window that is moved without being split ends up as
@@ -81,7 +84,7 @@ enum Action: Equatable {
 
 struct Placement: Equatable {
   let window: Window
-  let frame: CGRect
+  let frame: CGRect? // nil to leave it where it is
 }
 
 struct Scratchpad {
@@ -96,10 +99,10 @@ struct Scratchpad {
   private(set) var workspace = "1"
   private(set) var previousWorkspace: String?
 
-  private var layout = Layout()
-  // Kept while closed, so that windows come back where they were.
+  private(set) var layout: Layout
+  // Kept while closed, so that windows come back as they were.
   private var order: [Window] = []
-  private var lastSelected: Window?
+  private var recent: [Window] = [] // its windows, the last one selected first
 
   private var starts: AppStarts
 
@@ -110,20 +113,27 @@ struct Scratchpad {
   private var hidden: Set<Window> = [] // by a locked screen
 
   /// The last run may have ended with the scratchpad open.
-  init(_ now: Desktop, leftOpen: [Int], homes: [String: String] = [:]) {
+  init(
+    _ now: Desktop, leftOpen: [Int], filled: Int? = nil, frames: [Window: CGRect] = [:],
+    homes: [String: String] = [:]
+  ) {
     starts = AppStarts(homes: homes, now)
     seen = Set(now.windows.map(\.window))
+    layout = Layout(frames: frames.filter { [seen] in seen.contains($0.key) })
     if now.workspace != scratchpadWorkspace { workspace = now.workspace }
     let left = now.windows(on: workspace).filter { leftOpen.contains($0.id) }
     if now.mode == .scratchpad, !left.isEmpty {
       state = .open(
         windows: left, behind: Set(now.windows(on: workspace)).subtracting(left))
+      layout.filled = left.first { $0.id == filled }
     }
   }
 
   mutating func handle(_ event: Event, _ now: Desktop) -> [Action] {
+    if case .quiet = event { noticeFrames(now, isQuiet: true) } else { noticeFrames(now) }
     switch (event, state) {
     case (.changed, _): return changed(now)
+    case (.quiet, _): return []
 
     // AeroSpace is about to show the scratchpad's workspace and hide this one. A
     // command stops that if it comes in between, so this does not look first.
@@ -159,36 +169,57 @@ struct Scratchpad {
 
     case (.focus(let direction), .open(let windows, _)):
       guard let selected = now.selected,
-        let neighbor = layout.neighbor(of: selected, direction, among: windows, in: now.area)
+        let neighbor = layout.neighbor(of: selected, direction, among: windows)
       else { return [] }
       return [.select(neighbor.id)]
 
-    case (.swap(let direction), .open(var windows, let behind)):
+    case (.swap(let direction), .open(let windows, _)):
       guard let selected = now.selected,
-        let neighbor = layout.neighbor(of: selected, direction, among: windows, in: now.area),
-        let a = windows.firstIndex(of: selected), let b = windows.firstIndex(of: neighbor)
+        let neighbor = layout.neighbor(of: selected, direction, among: windows)
       else { return [] }
-      windows.swapAt(a, b)
-      state = .open(windows: windows, behind: behind)
-      return [place(now)]
+      return arrange([selected, neighbor], now) { $0.swap(selected, neighbor, in: now.area) }
 
-    case (.fill, .open):
-      layout.filled = layout.filled == now.selected ? nil : now.selected
-      return [place(now)]
-    case (.grow, .open): return resize(to: layout.size + 0.08, now)
-    case (.shrink, .open): return resize(to: layout.size - 0.08, now)
-    case (.resetSize, .open): return resize(to: Layout().size, now)
-    case (.turn, .open):
-      layout.isStacked.toggle()
-      return [place(now)]
+    case (.fill, .open(let windows, _)):
+      guard let selected = now.selected, windows.contains(selected) else { return [] }
+      let isFilled = layout.filled == selected
+      return arrange([selected], now) { $0.filled = isFilled ? nil : selected }
+    case (.grow, .open): return arrangeSelected(now) { $0.resize($1, by: Layout.step, in: now.area) }
+    case (.shrink, .open): return arrangeSelected(now) { $0.resize($1, by: -Layout.step, in: now.area) }
+    case (.resetSize, .open): return arrangeSelected(now) { $0.reset($1, in: now.area) }
 
     // These keys only exist while it is open, but it may just have closed.
     case (.take, .closed), (.focus, .closed), (.swap, .closed), (.fill, .closed),
-      (.grow, .closed), (.shrink, .closed), (.resetSize, .closed), (.turn, .closed),
+      (.grow, .closed), (.shrink, .closed), (.resetSize, .closed),
       // Already open: `changed` follows and decides.
       (.activated, .open), (.caught, .open):
       return []
     }
+  }
+
+  // MARK: Where its windows are
+
+  /// The windows whose frames matter now: the open ones, which you may have moved, and
+  /// new ones, for their size.
+  func unread(_ now: Desktop) -> [Window] {
+    var open: [Window] = []
+    if case .open(let windows, _) = state, now.workspace == workspace { open = windows }
+    return open.filter { now.isFloating($0, on: workspace) }
+      + now.windows(on: scratchpadWorkspace).filter { layout.frames[$0] == nil }
+  }
+
+  private mutating func noticeFrames(_ now: Desktop, isQuiet: Bool = false) {
+    for window in unread(now) {
+      guard let frame = now.frames[window] else { continue }
+      if now.isFloating(window, on: workspace) {
+        layout.keep(frame, for: window, isQuiet: isQuiet)
+      } else {
+        layout.add(window, size: frame.size, in: now.area)
+      }
+    }
+  }
+
+  private mutating func use(_ window: Window) {
+    recent = [window] + recent.filter { $0 != window }
   }
 
   // MARK: Something changed
@@ -243,6 +274,9 @@ struct Scratchpad {
     let isLastOne = state != .closed && seen.count == 1 // more likely you closed it
     if here.isEmpty && !isLastOne || Set(gone.map(\.app)).count > 1 { hidden.formUnion(gone) }
     hidden.subtract(here)
+    let closed = gone.subtracting(hidden)
+    recent.removeAll(where: closed.contains)
+    layout.forget(closed)
     seen = here
   }
 
@@ -313,8 +347,11 @@ struct Scratchpad {
 
   /// The window to select when it opens.
   private func nextWaiting(_ now: Desktop) -> Window? {
-    let waiting = now.windows(on: scratchpadWorkspace)
-    return waiting.first { $0 == lastSelected } ?? waiting.first
+    lastUsed(of: now.windows(on: scratchpadWorkspace))
+  }
+
+  private func lastUsed(of windows: [Window]) -> Window? {
+    recent.first(where: windows.contains) ?? windows.first
   }
 
   private mutating func openChanged(
@@ -334,12 +371,13 @@ struct Scratchpad {
       return joining.map { .float($0.window.id, on: scratchpadWorkspace) } + close(now)
     }
 
-    lastSelected = selected
+    use(selected)
     let isFilled = layout.filled == nil || layout.filled == selected
     if current == windows, isFilled { return [] }
-    if !isFilled || !joining.isEmpty { layout.filled = nil }
     state = .open(windows: current, behind: behind)
-    return joining.map { .float($0.window.id, on: workspace) } + [place(now)]
+    // The others stay where they are, and so do new ones.
+    let back = !isFilled || !joining.isEmpty ? unfill() : []
+    return joining.map { .float($0.window.id, on: workspace) } + [place(back, now)]
   }
 
   // MARK: Opening and closing
@@ -355,11 +393,11 @@ struct Scratchpad {
       behind = currentBehind
     }
     state = .open(windows: windows, behind: behind)
-    lastSelected = selected
-    layout.filled = nil
+    use(selected)
+    let back = unfill()
 
     return waiting.map { .float($0.id, on: workspace) } + [.select(selected.id)]
-      + switchMode(to: .scratchpad, now) + [place(now)]
+      + switchMode(to: .scratchpad, now) + [place(waiting + back, now)]
   }
 
   private mutating func close(_ now: Desktop) -> [Action] {
@@ -391,14 +429,14 @@ struct Scratchpad {
     }
     if case .open(let windows, _) = state {
       let own = windows.filter { $0.app == app }
-      if let window = own.first(where: { $0 == lastSelected }) ?? own.first {
+      if let window = lastUsed(of: own) {
         return [.select(window.id)]
       }
     }
     // Before the app becomes active, so that AeroSpace never shows the scratchpad's
     // workspace. An app that also has a window elsewhere goes to that.
     let waiting = now.windows(on: scratchpadWorkspace).filter { $0.app == app }
-    if windowOutside(app, now) == nil, let window = waiting.first(where: { $0 == lastSelected }) ?? waiting.first {
+    if windowOutside(app, now) == nil, let window = lastUsed(of: waiting) {
       return open(selecting: window, now)
     }
     return close(now) + [.openApp]
@@ -440,18 +478,39 @@ struct Scratchpad {
     return [.select(window.id), .raise([window], above: others)]
   }
 
-  private mutating func resize(to size: CGFloat, _ now: Desktop) -> [Action] {
-    layout.size = min(max(size, 0.44), 1)
-    return [place(now)]
+  /// Changes these windows only, and the one that filled the screen.
+  private mutating func arrange(
+    _ windows: [Window], _ now: Desktop, _ change: (inout Layout) -> Void
+  ) -> [Action] {
+    let back = unfill()
+    change(&layout)
+    return [place(windows + back, now)]
   }
 
-  private func place(_ now: Desktop) -> Action {
+  private mutating func arrangeSelected(
+    _ now: Desktop, _ change: (inout Layout, Window) -> Void
+  ) -> [Action] {
+    guard case .open(let windows, _) = state, let selected = now.selected,
+      windows.contains(selected)
+    else { return [] }
+    return arrange([selected], now) { change(&$0, selected) }
+  }
+
+  /// The window that has to go back to its own frame, if any.
+  private mutating func unfill() -> [Window] {
+    defer { layout.filled = nil }
+    return layout.filled.map { [$0] } ?? []
+  }
+
+  /// Puts these windows where they belong. All of them come to the front, in the order
+  /// they were used, as they can cover each other.
+  private func place(_ moved: [Window], _ now: Desktop) -> Action {
     guard case .open(let windows, let behind) = state else { return .place([], above: []) }
-    // The selected one last, so that it ends up in front.
-    let placements = layout.placements(of: windows, in: now.area)
-    let selected = placements.filter { $0.window == lastSelected }
+    let used = recent.reversed().filter(windows.contains)
     return .place(
-      placements.filter { $0.window != lastSelected } + selected,
+      (windows.filter { !used.contains($0) } + used).map {
+        Placement(window: $0, frame: moved.contains($0) ? layout.frame(of: $0, in: now.area) : nil)
+      },
       above: behind.sorted { $0.id < $1.id })
   }
 }

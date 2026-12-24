@@ -70,10 +70,7 @@ final class AeroSpace {
     if lines.count > 2, let id = Int(lines[2]) {
       now.selected = now.windows.first { $0.window.id == id }?.window
     }
-    now.activeApp = NSWorkspace.shared.frontmostApplication?.processIdentifier
-    now.area = screenArea()
-    now.time = ProcessInfo.processInfo.systemUptime
-    return now
+    return now.refreshed()
   }
 
   /// Runs a key's commands, which may start programs, unlike `run`, and returns the
@@ -131,5 +128,16 @@ final class AeroSpace {
       data += more
     }
     return data
+  }
+}
+
+extension Desktop {
+  /// With what macOS knows, which takes no time to ask for.
+  func refreshed() -> Desktop {
+    var now = self
+    now.activeApp = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    now.area = screenArea()
+    now.time = ProcessInfo.processInfo.systemUptime
+    return now
   }
 }

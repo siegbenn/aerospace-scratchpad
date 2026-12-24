@@ -107,6 +107,21 @@ def select(name):
     time.sleep(0.35)
 
 
+def drag(name, x, y, width, height):
+    """Like with the mouse: only the app and macOS know of it. macOS asks you once to
+    allow this."""
+    bounds = f"{x}, {y}, {x + width}, {y + height}"
+    window = f'bounds of window "{name}.txt"'
+    now = sh("osascript", "-e", f'tell application "TextEdit"\nset {window} to {{{bounds}}}\nget {window}\nend tell')
+    if now != bounds:
+        raise RuntimeError(f"{name} did not move: allow control of TextEdit, and try again")
+    time.sleep(0.2)
+
+
+def ours(screen):
+    return {name: screen.frames.get(name) for name in "ab"}
+
+
 def open_app(app, file=None):
     # -F: without the windows it had last time
     sh("open", "-F", "-a", app, *([file] if file else []))
@@ -160,24 +175,43 @@ def opening():
 
 
 def arranging():
-    base = key("s").frames
-    x = {name: frame[0] for name, frame in base.items()}
-    side = "right" if x["a"] < x["b"] else "left"
+    key("s")
+    drag("a", 60, 120, 420, 610)
+    drag("b", 500, 300, 700, 380)
+    key("s")
+    base = ours(key("s"))
+    check("windows stay where you put them, at that size",
+          base == {"a": (60, 120, 420, 610), "b": (500, 300, 700, 380)}, base)
+    key("s")
+    key("6")
+    check("also on another workspace", ours(key("s")) == base)
+    key("5")
+    key("s")
+    for name in "aba":
+        select(name)
+    key("s")
+    check("also after selecting them", ours(key("s")) == base)
 
     check("F fills the screen", key_on("a", "f").frames["a"][2] > base["a"][2] * 1.5)
-    check("F again puts it back", key_on("a", "f").frames == base)
-    check("equal grows", key_on("a", "equal").frames["a"][2] > base["a"][2])
+    check("F again puts it back", ours(key_on("a", "f")) == base)
+    grown = key_on("a", "equal").frames
+    check("equal grows this one only", grown["a"][2] > base["a"][2] and grown["b"] == base["b"])
     key_on("a", "minus")
     check("minus shrinks", key_on("a", "minus").frames["a"][2] < base["a"][2])
-    check("0 is the normal size", key_on("a", "0").frames == base)
-    check("J turns", key_on("a", "j").frames != base)
-    check("J turns back", key_on("a", "j").frames == base)
-    key_on("a", side)
+    check("0 is the normal size", key_on("a", "0").frames["a"][2] > base["a"][2])
+    drag("a", 60, 120, 420, 610)
+    key_on("a", "right")
     check("arrows select inside it", selected() == "b" and mode() == "scratchpad")
-    check("Shift + arrows swap", key_on("a", f"shift-{side}").frames["a"] == base["b"])
+    swapped = key_on("a", "shift-right").frames
+    check("Shift + arrows swap, and keep the sizes",
+          swapped["a"][0] > swapped["b"][0] and swapped["a"][2:] == base["a"][2:]
+          and swapped["b"][2:] == base["b"][2:], (base, swapped))
 
     open_app("TextEdit", folder + "/c.txt")
     check("a new window joins it", get("c").layout == "floating" and mode() == "scratchpad")
+    key("s")
+    after = key("s").frames
+    check("and the others stay", (after["a"], after["b"]) == (swapped["a"], swapped["b"]), after)
     key("s")
     check("closing puts all away", {get(n).workspace for n in "abc"} == {"S"} and mode() == "main")
 
