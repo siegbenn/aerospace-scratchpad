@@ -1,10 +1,11 @@
 import CoreGraphics
+import Foundation
 
 // Which windows of this workspace you cannot see, for the menu bar. Like the rules, it
 // only decides, so that tests/main.swift can check it.
 
 /// A window as macOS shows it.
-struct OnScreen {
+struct OnScreen: Equatable {
   let native: Int
   let frame: CGRect
 }
@@ -41,6 +42,17 @@ struct HiddenWindows {
     var apps: Set<Int32> = []
     return hidden.sorted { $0.id < $1.id }.filter { apps.insert($0.app).inserted }
   }
+
+  /// The part of `screen` that AeroSpace manages. While this stays the same, no window
+  /// was moved, resized, covered or minimized. Menus and the like do not count.
+  static func managed(_ now: Desktop, on screen: [OnScreen]) -> [OnScreen] {
+    let natives = Set(now.windows.map(\.window.native))
+    return screen.filter { natives.contains($0.native) }
+  }
+
+  /// How long to wait before each look, until macOS has settled. Every look makes
+  /// AeroSpace ask all apps about their windows, so they get further apart.
+  static let waits: [TimeInterval] = [0.05, 0.05, 0.1, 0.2, 0.4]
 
   /// Whether macOS shows what AeroSpace reports. It takes a moment to catch up: the
   /// selected window comes to the front, and the others arrive on the screen.

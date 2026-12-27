@@ -704,6 +704,23 @@ test("clicking an icon closes the scratchpad") {
   expect($0.open.isEmpty && $0.now.selected?.id == 11 && $0.now.mode == .main, "closed")
 }
 
+test("a click only counts if it changed a managed window") {
+  let area = $0.now.area
+  let (one, two) = (OnScreen(native: 1001, frame: area), OnScreen(native: 1002, frame: area))
+  let menu = OnScreen(native: 9999, frame: area)
+  let now = $0.now
+  let managed = { HiddenWindows.managed(now, on: $0) }
+  let before = managed([one, two])
+  expect(before == [one, two], "both are managed")
+  expect(managed([menu, one, two]) == before, "a menu changes nothing")
+  expect(managed([two, one]) != before, "another one is in front")
+  expect(managed([one]) != before, "one was minimized")
+  let moved = OnScreen(native: 1002, frame: area.offsetBy(dx: 5, dy: 0))
+  let resized = OnScreen(native: 1002, frame: area.insetBy(dx: 5, dy: 0))
+  expect(managed([one, moved]) != before, "one was moved")
+  expect(managed([one, resized]) != before, "one was resized")
+}
+
 // MARK: Locking the screen
 
 test("a wake leaves windows where you moved them") {

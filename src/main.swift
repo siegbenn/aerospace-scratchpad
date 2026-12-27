@@ -74,7 +74,9 @@ func run(key: String, split: String, homes: [String: String]) -> Never {
   // AeroSpace has no event for these: windows are dragged or resized, and apps hidden
   // or quit.
   let refresh = { queue.async { program.refresh() } }
-  NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { _ in refresh() }
+  NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { _ in
+    queue.async { program.clicked() }
+  }
   for name in [
     NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification,
     NSWorkspace.didTerminateApplicationNotification,

@@ -11,6 +11,10 @@ final class Program {
   /// Whether nothing has happened since the last look. Then a key does not wait for
   /// another one, which takes AeroSpace a while.
   private var isFresh = false
+  /// The managed windows as macOS showed them at the last settled look.
+  private var lastScreen: [OnScreen] = []
+  /// Whether only a click is being checked, so that `lastScreen` still holds.
+  private var isChecking = false
   private var hidden = HiddenWindows()
   private var nextRefresh: DispatchWorkItem?
 
@@ -78,25 +82,49 @@ final class Program {
   /// Notices where you put the scratchpad's windows, and finds the hidden windows. Once
   /// things are quiet, so that it never holds up a key.
   /// Looks again while macOS is still catching up, but not forever.
-  func refresh(tries: Int = 10) {
+  func refresh(attempt: Int = 0) {
+    schedule(after: HiddenWindows.waits[attempt]) { [self] in look(attempt: attempt) }
+  }
+
+  /// The mouse button was released. Most clicks change nothing here, and macOS can tell
+  /// without AeroSpace. Selecting a window is an event of its own.
+  func clicked() {
+    // Otherwise there is nothing to compare with.
+    guard isFresh || isChecking else { return refresh() }
+    schedule(after: HiddenWindows.waits[0]) { [self] in
+      isChecking = false
+      if HiddenWindows.managed(now, on: windowsOnScreen()) == lastScreen {
+        isFresh = true
+      } else {
+        look(attempt: 0)
+      }
+    }
+    isChecking = true
+  }
+
+  private func schedule(after wait: TimeInterval, _ block: @escaping () -> Void) {
     nextRefresh?.cancel()
     isFresh = false
-    let work = DispatchWorkItem { [self] in
-      now = aerospace.look()
-      let screen = windowsOnScreen()
-      if HiddenWindows.isSettled(now, on: screen) {
-        noticeFrames()
-        isFresh = true
-      } else if tries > 1 {
-        return refresh(tries: tries - 1)
-      }
-      var scratchpad: [Window] = []
-      if case .open(let windows, _) = pad.state { scratchpad = windows }
-      showHidden(
-        hidden.find(now, scratchpad: scratchpad, on: screen, isMinimized: isMinimized))
-    }
+    isChecking = false
+    let work = DispatchWorkItem(block: block)
     nextRefresh = work
-    queue.asyncAfter(deadline: .now() + 0.05, execute: work)
+    queue.asyncAfter(deadline: .now() + wait, execute: work)
+  }
+
+  private func look(attempt: Int) {
+    now = aerospace.look()
+    let screen = windowsOnScreen()
+    if HiddenWindows.isSettled(now, on: screen) {
+      noticeFrames()
+      lastScreen = HiddenWindows.managed(now, on: screen)
+      isFresh = true
+    } else if attempt + 1 < HiddenWindows.waits.count {
+      return refresh(attempt: attempt + 1)
+    }
+    var scratchpad: [Window] = []
+    if case .open(let windows, _) = pad.state { scratchpad = windows }
+    showHidden(
+      hidden.find(now, scratchpad: scratchpad, on: screen, isMinimized: isMinimized))
   }
 
   private func noticeFrames() {
